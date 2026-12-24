@@ -58,8 +58,15 @@ jobs:
           git config user.name "Mehedi Hasan"
           git config user.email "mehedinaeem66@gmail.com"
 
+      # A version that never reached npm is published as is, so a failed release can be retried.
       - name: Bump patch version
         run: |
+          NAME=$(node -p "require('./package.json').name")
+          CURRENT=$(node -p "require('./package.json').version")
+          if [ -z "$(npm view "${NAME}@${CURRENT}" version)" ]; then
+            echo "${CURRENT} is not on npm yet, publishing it without a bump"
+            exit 0
+          fi
           npm version patch --no-git-tag-version
           PKG_VERSION=$(node -p "require('./package.json').version")
           git add package.json package-lock.json
