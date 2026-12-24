@@ -4,26 +4,26 @@
  * (c) 2024 AmarWave — MIT License
  * https://amarwave.io
  */
+if (typeof globalThis.crypto === 'undefined') {
+  try {
+    // Node.js 18 has WebCrypto but does not expose it as a global.
+    globalThis.crypto = require('crypto').webcrypto;
+  } catch (_) { /* not running in Node.js */ }
+}
 if (typeof globalThis.WebSocket === 'undefined') {
   try {
     var _WS = require('ws');
-    if (!process.env.NODE_TLS_REJECT_UNAUTHORIZED) {
-      process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-    }
-    globalThis.WebSocket = /** @class */ (function (_Super) {
-      function _AW(u, p) {
-        return _Super.call(this, u, p, {
+    globalThis.WebSocket = class AmarWaveWebSocket extends _WS {
+      constructor(url, protocols) {
+        super(url, protocols, {
           headers: {
             Origin: 'https://amarwave.com',
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
           },
           perMessageDeflate: false,
-        }) || this;
+        });
       }
-      _AW.prototype = Object.create(_Super.prototype);
-      _AW.prototype.constructor = _AW;
-      return _AW;
-    }(_WS));
+    };
   } catch (_) { /* ws not installed — Node.js 21+ has WebSocket built-in */ }
 }
 

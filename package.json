@@ -9,10 +9,14 @@
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
+      "types": "./dist/index.d.ts",
+      "node": {
+        "import": "./dist/amarwave.node.mjs",
+        "require": "./dist/amarwave.cjs"
+      },
       "import": "./dist/amarwave.esm.js",
       "require": "./dist/amarwave.cjs",
-      "browser": "./dist/amarwave.umd.js",
-      "types": "./dist/index.d.ts"
+      "browser": "./dist/amarwave.umd.js"
     }
   },
   "files": [
