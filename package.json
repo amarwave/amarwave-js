@@ -29,7 +29,7 @@
     "build:min": "terser dist/amarwave.umd.js -o dist/amarwave.min.js --compress --mangle --source-map",
     "dev": "tsc --watch",
     "lint": "tsc --noEmit",
-    "test": "echo 'No tests yet'"
+    "test": "node --test test/sdk.test.mjs"
   },
   "optionalDependencies": {
     "ws": "^8.18.0"

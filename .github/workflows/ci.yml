@@ -21,10 +21,10 @@ jobs:
         run: npm install
 
       - name: Build
-        run: npm run build || true
+        run: npm run build
 
       - name: Test
-        run: npm test || true
+        run: npm test
 
   publish:
     name: Version & Publish to npm
@@ -77,7 +77,7 @@ jobs:
 
       - name: Build
         run: |
-          node ./node_modules/typescript/bin/tsc --project tsconfig.build.json || true
+          node ./node_modules/typescript/bin/tsc --project tsconfig.build.json
           node ./node_modules/rollup/dist/bin/rollup -c rollup.config.js
           node ./node_modules/terser/bin/terser dist/amarwave.umd.js -o dist/amarwave.min.js --compress --mangle --source-map
 
