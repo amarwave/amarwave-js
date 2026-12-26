@@ -1,6 +1,6 @@
 {
   "name": "amarwave-js",
-  "version": "2.0.10",
+  "version": "2.1.0",
   "description": "Real-time WebSocket client for AmarWave — subscribe to channels, bind events, publish messages.",
   "author": "AmarWave <mehedinaeem66@email.com>",
   "main": "dist/amarwave.cjs",
@@ -17,19 +17,21 @@
       "import": "./dist/amarwave.esm.js",
       "require": "./dist/amarwave.cjs",
       "browser": "./dist/amarwave.umd.js"
-    }
+    },
+    "./amarwave-sw.js": "./dist/amarwave-sw.js"
   },
   "files": [
     "dist"
   ],
   "scripts": {
-    "build": "npm run build:ts && npm run build:bundle && npm run build:min",
+    "build": "npm run build:ts && npm run build:bundle && npm run build:min && npm run build:sw",
     "build:ts": "tsc --project tsconfig.build.json",
     "build:bundle": "rollup -c rollup.config.js",
     "build:min": "terser dist/amarwave.umd.js -o dist/amarwave.min.js --compress --mangle --source-map",
+    "build:sw": "node -e \"fs.copyFileSync('src/amarwave-sw.js', 'dist/amarwave-sw.js')\"",
     "dev": "tsc --watch",
     "lint": "tsc --noEmit",
-    "test": "node --test test/sdk.test.mjs"
+    "test": "node --test test/sdk.test.mjs test/beams.test.mjs"
   },
   "optionalDependencies": {
     "ws": "^8.18.0"

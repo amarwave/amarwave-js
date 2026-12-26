@@ -1,5 +1,5 @@
 /*!
- * AmarWave JS Client v2.0.5
+ * AmarWave JS Client v2.1.0
  * Real-time WebSocket client for AmarWave servers
  * (c) 2024 AmarWave — MIT License
  * https://amarwave.io
@@ -270,6 +270,277 @@ const CLUSTERS = {
     },
 };
 
+/** Known devices tell the server once a day that they still exist. */
+const REFRESH_MS = 24 * 60 * 60 * 1000;
+/** An error from Beams. `status` is the HTTP status, or 0 when there was no answer. */
+class BeamsError extends Error {
+    constructor(message, status = 0) {
+        super(message);
+        this.status = status;
+        this.name = 'BeamsError';
+    }
+}
+/**
+ * Push notifications in the browser. They arrive also when the page is closed.
+ *
+ * @example
+ * const beams = aw.beams();
+ * await beams.start();             // asks for permission
+ * await beams.addInterest('news');
+ */
+class Beams {
+    /** @internal Use `aw.beams()`. */
+    constructor(_request, appKey, config = {}) {
+        var _a, _b, _c;
+        this._request = _request;
+        this._queue = Promise.resolve();
+        this._cfg = {
+            serviceWorker: (_a = config.serviceWorker) !== null && _a !== void 0 ? _a : '/amarwave-sw.js',
+            authEndpoint: (_b = config.authEndpoint) !== null && _b !== void 0 ? _b : '/beams/auth',
+            auth: (_c = config.auth) !== null && _c !== void 0 ? _c : {},
+        };
+        this._storageKey = `amarwave-beams:${appKey}`;
+    }
+    /** Whether this browser can show push notifications. */
+    static isSupported() {
+        return typeof window !== 'undefined' && window.isSecureContext &&
+            'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+    }
+    /** The saved state of this browser, or `null` before `start()`. */
+    get state() {
+        const s = this._load();
+        return s && { deviceId: s.deviceId, userId: s.userId, interests: [...s.interests] };
+    }
+    /**
+     * Ask for permission and save this browser. Call it from a click: some
+     * browsers show no question otherwise. Safe to call on every visit.
+     */
+    async start() {
+        if (!Beams.isSupported()) {
+            throw new BeamsError('This browser does not support push notifications, or the page is not opened with HTTPS.');
+        }
+        // First of all, as Safari allows the question only directly after a click.
+        if (await Notification.requestPermission() !== 'granted') {
+            throw new BeamsError('Notifications are not allowed in this browser.');
+        }
+        return this._run(async () => {
+            await this._save();
+            return this.state;
+        });
+    }
+    /** Follow an interest (a topic such as "news"). */
+    addInterest(name) {
+        return this._run(async () => {
+            if (!this._need().interests.includes(name))
+                await this._change('interests', { add: [name] });
+        });
+    }
+    /** Stop following an interest. */
+    removeInterest(name) {
+        return this._run(async () => {
+            if (this._need().interests.includes(name))
+                await this._change('interests', { remove: [name] });
+        });
+    }
+    /**
+     * Link this browser to a user. Your server confirms it: `authEndpoint` gets
+     * `{ user_id, device_id }` and returns `{ auth }`.
+     */
+    setUser(userId) {
+        return this._run(async () => {
+            if (this._need().userId === userId)
+                return;
+            await this._change('user', async (deviceId) => ({ user_id: userId, auth: await this._sign(userId, deviceId) }));
+        });
+    }
+    /** Unlink the user, for example when they log out. */
+    clearUser() {
+        return this._run(async () => {
+            if (this._need().userId !== null)
+                await this._change('user', { user_id: '' });
+        });
+    }
+    /** Stop notifications and forget this browser. */
+    stop() {
+        return this._run(async () => {
+            var _a;
+            const saved = this._load();
+            if (Beams.isSupported()) {
+                const registration = await navigator.serviceWorker.getRegistration(this._scope());
+                await ((_a = (await (registration === null || registration === void 0 ? void 0 : registration.pushManager.getSubscription()))) === null || _a === void 0 ? void 0 : _a.unsubscribe());
+            }
+            localStorage.removeItem(this._storageKey);
+            if (saved) {
+                try {
+                    await this._post(`/devices/${saved.deviceId}/delete`, { token: saved.token });
+                }
+                catch (e) {
+                    if (e.status !== 404)
+                        throw e;
+                }
+            }
+        });
+    }
+    // ─── Device ───────────────────────────────────────────────────────────────
+    /** Create or refresh the push subscription and tell the server about it. */
+    async _save() {
+        const registration = await this._registration();
+        let subscription = await registration.pushManager.getSubscription();
+        const saved = this._load();
+        if (saved && (subscription === null || subscription === void 0 ? void 0 : subscription.endpoint) === saved.endpoint && Date.now() - saved.savedAt < REFRESH_MS)
+            return;
+        const { public_key } = await this._post('/config', {});
+        if (subscription && encode(subscription.options.applicationServerKey) !== public_key) {
+            await subscription.unsubscribe();
+            subscription = null;
+        }
+        subscription !== null && subscription !== void 0 ? subscription : (subscription = await registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: decode(public_key),
+        }));
+        const device = await this._post('/devices', Object.assign({ subscription: subscription.toJSON() }, (saved && { device_id: saved.deviceId, token: saved.token })));
+        this._store(device, { token: '', endpoint: subscription.endpoint });
+    }
+    /** Change the device. A device that the server deleted is saved again first. */
+    async _change(what, body) {
+        const send = async () => {
+            const saved = this._need();
+            const change = typeof body === 'function' ? await body(saved.deviceId) : body;
+            this._store(await this._post(`/devices/${saved.deviceId}/${what}`, Object.assign({ token: saved.token }, change)), saved);
+        };
+        try {
+            await send();
+        }
+        catch (e) {
+            if (e.status !== 404)
+                throw e;
+            const { interests } = this._need();
+            this._patch({ savedAt: 0 });
+            await this._save();
+            if (interests.length) {
+                const saved = this._need();
+                this._store(await this._post(`/devices/${saved.deviceId}/interests`, { token: saved.token, add: interests }), saved);
+            }
+            await send();
+        }
+    }
+    async _sign(userId, deviceId) {
+        let res;
+        try {
+            res = await fetch(this._cfg.authEndpoint, {
+                method: 'POST',
+                headers: Object.assign({ 'Content-Type': 'application/json' }, this._cfg.auth.headers),
+                body: JSON.stringify({ user_id: userId, device_id: deviceId }),
+            });
+        }
+        catch (e) {
+            throw new BeamsError(`Your server did not answer at ${this._cfg.authEndpoint}: ${e.message}`);
+        }
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.auth) {
+            throw new BeamsError(`Your server did not confirm the user at ${this._cfg.authEndpoint}.`, res.status);
+        }
+        return json.auth;
+    }
+    // ─── Service worker ───────────────────────────────────────────────────────
+    /**
+     * Its own scope, so that it never replaces a service worker of the website.
+     * Push needs no control over pages.
+     */
+    _scope() {
+        return new URL('./amarwave-beams/', new URL(this._cfg.serviceWorker, location.href)).href;
+    }
+    async _registration() {
+        var _a, _b;
+        let registration;
+        try {
+            registration = await navigator.serviceWorker.register(this._cfg.serviceWorker, { scope: this._scope() });
+        }
+        catch (e) {
+            throw new BeamsError(`Could not load ${this._cfg.serviceWorker}. Add amarwave-sw.js to your website. (${e.message})`);
+        }
+        const worker = (_b = (_a = registration.active) !== null && _a !== void 0 ? _a : registration.waiting) !== null && _b !== void 0 ? _b : registration.installing;
+        if (worker && worker.state !== 'activated') {
+            await new Promise((resolve, reject) => {
+                const check = () => {
+                    if (worker.state === 'activated')
+                        resolve();
+                    if (worker.state === 'redundant')
+                        reject(new BeamsError(`${this._cfg.serviceWorker} could not start.`));
+                };
+                worker.addEventListener('statechange', check);
+                check();
+            });
+        }
+        return registration;
+    }
+    // ─── Utilities ────────────────────────────────────────────────────────────
+    /** One change at a time, also between tabs, as all of them share one device. */
+    _run(task) {
+        const locked = () => typeof navigator !== 'undefined' && navigator.locks
+            ? navigator.locks.request(this._storageKey, task)
+            : task();
+        const result = this._queue.then(locked, locked);
+        this._queue = result.catch(() => undefined);
+        return result;
+    }
+    async _post(path, body) {
+        var _a;
+        let res;
+        try {
+            res = await this._request(path, body);
+        }
+        catch (e) {
+            throw new BeamsError(`Could not reach AmarWave: ${e.message}`);
+        }
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok)
+            throw new BeamsError((_a = json.message) !== null && _a !== void 0 ? _a : `Request failed (${res.status})`, res.status);
+        return json.data;
+    }
+    _need() {
+        const saved = this._load();
+        if (!saved)
+            throw new BeamsError('Call start() first.');
+        return saved;
+    }
+    _load() {
+        var _a;
+        try {
+            return JSON.parse((_a = localStorage.getItem(this._storageKey)) !== null && _a !== void 0 ? _a : 'null');
+        }
+        catch (_b) {
+            return null;
+        }
+    }
+    _store(device, known) {
+        var _a;
+        const saved = {
+            deviceId: device.device_id,
+            token: (_a = device.token) !== null && _a !== void 0 ? _a : known.token,
+            endpoint: known.endpoint,
+            userId: device.user_id || null,
+            interests: device.interests,
+            savedAt: Date.now(),
+        };
+        localStorage.setItem(this._storageKey, JSON.stringify(saved));
+    }
+    _patch(change) {
+        localStorage.setItem(this._storageKey, JSON.stringify(Object.assign(Object.assign({}, this._need()), change)));
+    }
+}
+function decode(base64url) {
+    const text = atob(base64url.replace(/-/g, '+').replace(/_/g, '/'));
+    const bytes = new Uint8Array(text.length);
+    for (let i = 0; i < text.length; i++)
+        bytes[i] = text.charCodeAt(i);
+    return bytes;
+}
+function encode(buffer) {
+    return btoa(String.fromCharCode(...new Uint8Array(buffer !== null && buffer !== void 0 ? buffer : new ArrayBuffer(0))))
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
 /**
  * AmarWave real-time WebSocket client.
  *
@@ -296,6 +567,7 @@ class AmarWave extends EventEmitter {
         this._actTimer = null;
         this._pongTimer = null;
         this._reTimer = null;
+        this._beams = null;
         const raw = {
             appKey: (_a = config.appKey) !== null && _a !== void 0 ? _a : '',
             appSecret: (_b = config.appSecret) !== null && _b !== void 0 ? _b : '',
@@ -431,19 +703,41 @@ class AmarWave extends EventEmitter {
     publish(channelName, event, data) {
         return this._httpPublish(channelName, event, data);
     }
+    /**
+     * Push notifications in the browser. Needs a key with Beams turned on, and
+     * `amarwave-sw.js` on your website. Does not open a WebSocket.
+     *
+     * @example
+     * const beams = aw.beams();
+     * await beams.start();
+     * await beams.addInterest('news');
+     */
+    beams(config) {
+        var _a;
+        return (_a = this._beams) !== null && _a !== void 0 ? _a : (this._beams = new Beams((path, body) => fetch(`${this._apiOrigin()}/api/v1/beams/browser${path}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(Object.assign({ app_key: this._cfg.appKey }, body)),
+        }), this._cfg.appKey, config));
+    }
     bind(event, fn) {
         return super.bind(event, fn);
     }
-    // ─── HTTP publish ─────────────────────────────────────────────────────────
-    /** @internal Called by Channel.publish() and aw.publish(). */
-    async _httpPublish(channelName, event, data) {
+    /** Protocol, host and port of the HTTP API. */
+    _apiOrigin() {
         const c = this._cfg;
         // Port 443 implies HTTPS regardless of forceTLS (cloud cluster resolves to 443)
         const useTLS = c.forceTLS || c.apiPort === 443;
         const proto = useTLS ? 'https' : 'http';
         const defaultPort = useTLS ? 443 : 80;
         const portStr = c.apiPort === defaultPort ? '' : `:${c.apiPort}`;
-        const url = `${proto}://${c.apiHost}${portStr}${c.apiPath}`;
+        return `${proto}://${c.apiHost}${portStr}`;
+    }
+    // ─── HTTP publish ─────────────────────────────────────────────────────────
+    /** @internal Called by Channel.publish() and aw.publish(). */
+    async _httpPublish(channelName, event, data) {
+        const c = this._cfg;
+        const url = this._apiOrigin() + c.apiPath;
         try {
             const res = await fetch(url, {
                 method: 'POST',
@@ -686,6 +980,8 @@ class AmarWave extends EventEmitter {
 }
 
 exports.AmarWave = AmarWave;
+exports.Beams = Beams;
+exports.BeamsError = BeamsError;
 exports.CLUSTERS = CLUSTERS;
 exports.Channel = Channel;
 exports.Connection = Connection;

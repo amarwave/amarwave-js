@@ -196,6 +196,27 @@ export interface ChannelEventMap {
   [event: string]: unknown;
 }
 
+// ─── Beams (push notifications) ───────────────────────────────────────────────
+
+/** Options of `aw.beams()`. */
+export interface BeamsConfig {
+  /** Where `amarwave-sw.js` is on your website. @default "/amarwave-sw.js" */
+  serviceWorker?: string;
+
+  /** URL on your server that confirms the user for `setUser()`. @default "/beams/auth" */
+  authEndpoint?: string;
+
+  /** Extra headers for `authEndpoint`. */
+  auth?: AuthOptions;
+}
+
+/** What AmarWave knows about this browser. */
+export interface BeamsState {
+  deviceId:  string;
+  userId:    string | null;
+  interests: string[];
+}
+
 // ─── Listener types ───────────────────────────────────────────────────────────
 
 export type EventListener<T = unknown>       = (data: T) => void;

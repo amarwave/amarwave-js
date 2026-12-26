@@ -3,8 +3,10 @@ import { Channel }         from './Channel';
 import { Connection }      from './Connection';
 import { hmacSHA256, uid } from './crypto';
 import { CLUSTERS }        from './clusters';
+import { Beams }           from './Beams';
 import type {
   AmarWaveConfig,
+  BeamsConfig,
   ResolvedConfig,
   ConnectionState,
   EventListener,
@@ -48,6 +50,7 @@ export class AmarWave extends EventEmitter {
   private _actTimer:    ReturnType<typeof setTimeout> | null = null;
   private _pongTimer:   ReturnType<typeof setTimeout> | null = null;
   private _reTimer:     ReturnType<typeof setTimeout> | null = null;
+  private _beams:       Beams | null = null;
 
   // ─── Constructor ──────────────────────────────────────────────────────────
 
@@ -194,6 +197,27 @@ export class AmarWave extends EventEmitter {
     return this._httpPublish(channelName, event, data);
   }
 
+  /**
+   * Push notifications in the browser. Needs a key with Beams turned on, and
+   * `amarwave-sw.js` on your website. Does not open a WebSocket.
+   *
+   * @example
+   * const beams = aw.beams();
+   * await beams.start();
+   * await beams.addInterest('news');
+   */
+  beams(config?: BeamsConfig): Beams {
+    return this._beams ??= new Beams(
+      (path, body) => fetch(`${this._apiOrigin()}/api/v1/beams/browser${path}`, {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ app_key: this._cfg.appKey, ...body }),
+      }),
+      this._cfg.appKey,
+      config,
+    );
+  }
+
   // Overloaded bind for better IDE autocomplete on connection events
   bind(event: 'connected' | 'disconnected' | 'connecting', fn: () => void): this;
   bind(event: 'error', fn: EventListener<Error>): this;
@@ -201,17 +225,23 @@ export class AmarWave extends EventEmitter {
     return super.bind(event, fn as EventListener);
   }
 
-  // ─── HTTP publish ─────────────────────────────────────────────────────────
-
-  /** @internal Called by Channel.publish() and aw.publish(). */
-  async _httpPublish(channelName: string, event: string, data: unknown): Promise<boolean> {
-    const c     = this._cfg;
+  /** Protocol, host and port of the HTTP API. */
+  private _apiOrigin(): string {
+    const c = this._cfg;
     // Port 443 implies HTTPS regardless of forceTLS (cloud cluster resolves to 443)
     const useTLS      = c.forceTLS || c.apiPort === 443;
     const proto       = useTLS ? 'https' : 'http';
     const defaultPort = useTLS ? 443 : 80;
     const portStr     = c.apiPort === defaultPort ? '' : `:${c.apiPort}`;
-    const url         = `${proto}://${c.apiHost}${portStr}${c.apiPath}`;
+    return `${proto}://${c.apiHost}${portStr}`;
+  }
+
+  // ─── HTTP publish ─────────────────────────────────────────────────────────
+
+  /** @internal Called by Channel.publish() and aw.publish(). */
+  async _httpPublish(channelName: string, event: string, data: unknown): Promise<boolean> {
+    const c   = this._cfg;
+    const url = this._apiOrigin() + c.apiPath;
     try {
       const res = await fetch(url, {
         method:  'POST',

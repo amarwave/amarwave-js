@@ -514,6 +514,24 @@ aw.subscribe('presence-lobby');  // presence — needs appSecret or authEndpoint
 
 ---
 
+## Beams — push notifications
+
+Notifications in the browser, also when your website is closed. Needs a key with **Beams** turned on in the dashboard.
+
+1. Copy `node_modules/amarwave-js/dist/amarwave-sw.js` to the main folder of your website, so that it opens at `https://your-site.com/amarwave-sw.js`.
+2. Start it from a click, because the browser asks for permission:
+
+```ts
+const beams = aw.beams();
+await beams.start();
+await beams.addInterest('news');   // a topic you choose
+await beams.setUser('user-123');   // confirmed by your server at /beams/auth
+```
+
+How to send, and how your server confirms a user: [Push Notifications guide](https://amarwave.com/docs/beams-guide).
+
+---
+
 ## Configuration
 
 | Option | Type | Default | Description |

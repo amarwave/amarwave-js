@@ -1,7 +1,8 @@
 import { EventEmitter } from './EventEmitter';
 import { Channel } from './Channel';
 import { Connection } from './Connection';
-import type { AmarWaveConfig, ConnectionState, EventListener } from './types';
+import { Beams } from './Beams';
+import type { AmarWaveConfig, BeamsConfig, ConnectionState, EventListener } from './types';
 /**
  * AmarWave real-time WebSocket client.
  *
@@ -26,6 +27,7 @@ export declare class AmarWave extends EventEmitter {
     private _actTimer;
     private _pongTimer;
     private _reTimer;
+    private _beams;
     constructor(config: AmarWaveConfig);
     /**
      * Open the WebSocket. No-op if already connected/connecting.
@@ -62,8 +64,20 @@ export declare class AmarWave extends EventEmitter {
      * aw.publish('public-chat', 'message', { user: 'Ali', text: 'Hi' });
      */
     publish<T = unknown>(channelName: string, event: string, data: T): Promise<boolean>;
+    /**
+     * Push notifications in the browser. Needs a key with Beams turned on, and
+     * `amarwave-sw.js` on your website. Does not open a WebSocket.
+     *
+     * @example
+     * const beams = aw.beams();
+     * await beams.start();
+     * await beams.addInterest('news');
+     */
+    beams(config?: BeamsConfig): Beams;
     bind(event: 'connected' | 'disconnected' | 'connecting', fn: () => void): this;
     bind(event: 'error', fn: EventListener<Error>): this;
+    /** Protocol, host and port of the HTTP API. */
+    private _apiOrigin;
     /** @internal Called by Channel.publish() and aw.publish(). */
     _httpPublish(channelName: string, event: string, data: unknown): Promise<boolean>;
     private _buildWsURL;

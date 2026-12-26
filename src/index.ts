@@ -16,11 +16,14 @@ export { Channel }       from './Channel';
 export { Connection }    from './Connection';
 export { EventEmitter }  from './EventEmitter';
 export { CLUSTERS }      from './clusters';
+export { Beams, BeamsError } from './Beams';
 
 export type {
   AmarWaveConfig,
   ResolvedConfig,
   AuthOptions,
+  BeamsConfig,
+  BeamsState,
   ConnectionState,
   ClusterName,
   Transport,

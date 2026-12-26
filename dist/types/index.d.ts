@@ -15,5 +15,6 @@ export { Channel } from './Channel';
 export { Connection } from './Connection';
 export { EventEmitter } from './EventEmitter';
 export { CLUSTERS } from './clusters';
-export type { AmarWaveConfig, ResolvedConfig, AuthOptions, ConnectionState, ClusterName, Transport, AmarWaveEventMap, ChannelEventMap, EventListener, GlobalEventListener, } from './types';
+export { Beams, BeamsError } from './Beams';
+export type { AmarWaveConfig, ResolvedConfig, AuthOptions, BeamsConfig, BeamsState, ConnectionState, ClusterName, Transport, AmarWaveEventMap, ChannelEventMap, EventListener, GlobalEventListener, } from './types';
 export { AmarWave as default } from './AmarWave';

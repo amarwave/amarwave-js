@@ -138,6 +138,21 @@ interface ChannelEventMap {
     amarwave_internal__subscription_error: string;
     [event: string]: unknown;
 }
+/** Options of `aw.beams()`. */
+interface BeamsConfig {
+    /** Where `amarwave-sw.js` is on your website. @default "/amarwave-sw.js" */
+    serviceWorker?: string;
+    /** URL on your server that confirms the user for `setUser()`. @default "/beams/auth" */
+    authEndpoint?: string;
+    /** Extra headers for `authEndpoint`. */
+    auth?: AuthOptions;
+}
+/** What AmarWave knows about this browser. */
+interface BeamsState {
+    deviceId: string;
+    userId: string | null;
+    interests: string[];
+}
 type EventListener<T = unknown> = (data: T) => void;
 type GlobalEventListener = (event: string, data: unknown) => void;
 
@@ -252,6 +267,70 @@ declare class Connection extends EventEmitter {
     _fireError(err: Error): void;
 }
 
+/** Sends a request to /api/v1/beams/browser. @internal */
+type BeamsRequest = (path: string, body: Record<string, unknown>) => Promise<Response>;
+/** An error from Beams. `status` is the HTTP status, or 0 when there was no answer. */
+declare class BeamsError extends Error {
+    readonly status: number;
+    constructor(message: string, status?: number);
+}
+/**
+ * Push notifications in the browser. They arrive also when the page is closed.
+ *
+ * @example
+ * const beams = aw.beams();
+ * await beams.start();             // asks for permission
+ * await beams.addInterest('news');
+ */
+declare class Beams {
+    private readonly _request;
+    private readonly _cfg;
+    private readonly _storageKey;
+    private _queue;
+    /** @internal Use `aw.beams()`. */
+    constructor(_request: BeamsRequest, appKey: string, config?: BeamsConfig);
+    /** Whether this browser can show push notifications. */
+    static isSupported(): boolean;
+    /** The saved state of this browser, or `null` before `start()`. */
+    get state(): BeamsState | null;
+    /**
+     * Ask for permission and save this browser. Call it from a click: some
+     * browsers show no question otherwise. Safe to call on every visit.
+     */
+    start(): Promise<BeamsState>;
+    /** Follow an interest (a topic such as "news"). */
+    addInterest(name: string): Promise<void>;
+    /** Stop following an interest. */
+    removeInterest(name: string): Promise<void>;
+    /**
+     * Link this browser to a user. Your server confirms it: `authEndpoint` gets
+     * `{ user_id, device_id }` and returns `{ auth }`.
+     */
+    setUser(userId: string): Promise<void>;
+    /** Unlink the user, for example when they log out. */
+    clearUser(): Promise<void>;
+    /** Stop notifications and forget this browser. */
+    stop(): Promise<void>;
+    /** Create or refresh the push subscription and tell the server about it. */
+    private _save;
+    /** Change the device. A device that the server deleted is saved again first. */
+    private _change;
+    private _sign;
+    /**
+     * Its own scope, so that it never replaces a service worker of the website.
+     * Push needs no control over pages.
+     */
+    private _scope;
+    private _registration;
+    /** One change at a time, also between tabs, as all of them share one device. */
+    private _run;
+    private _post;
+    private _need;
+    private _load;
+    private _store;
+    private _patch;
+}
+
 /**
  * AmarWave real-time WebSocket client.
  *
@@ -276,6 +355,7 @@ declare class AmarWave extends EventEmitter {
     private _actTimer;
     private _pongTimer;
     private _reTimer;
+    private _beams;
     constructor(config: AmarWaveConfig);
     /**
      * Open the WebSocket. No-op if already connected/connecting.
@@ -312,8 +392,20 @@ declare class AmarWave extends EventEmitter {
      * aw.publish('public-chat', 'message', { user: 'Ali', text: 'Hi' });
      */
     publish<T = unknown>(channelName: string, event: string, data: T): Promise<boolean>;
+    /**
+     * Push notifications in the browser. Needs a key with Beams turned on, and
+     * `amarwave-sw.js` on your website. Does not open a WebSocket.
+     *
+     * @example
+     * const beams = aw.beams();
+     * await beams.start();
+     * await beams.addInterest('news');
+     */
+    beams(config?: BeamsConfig): Beams;
     bind(event: 'connected' | 'disconnected' | 'connecting', fn: () => void): this;
     bind(event: 'error', fn: EventListener<Error>): this;
+    /** Protocol, host and port of the HTTP API. */
+    private _apiOrigin;
     /** @internal Called by Channel.publish() and aw.publish(). */
     _httpPublish(channelName: string, event: string, data: unknown): Promise<boolean>;
     private _buildWsURL;
@@ -344,5 +436,5 @@ interface ClusterEntry {
  */
 declare const CLUSTERS: Partial<Record<ClusterName, ClusterEntry>>;
 
-export { AmarWave, CLUSTERS, Channel, Connection, EventEmitter, AmarWave as default };
-export type { AmarWaveConfig, AmarWaveEventMap, AuthOptions, ChannelEventMap, ClusterName, ConnectionState, EventListener, GlobalEventListener, ResolvedConfig, Transport };
+export { AmarWave, Beams, BeamsError, CLUSTERS, Channel, Connection, EventEmitter, AmarWave as default };
+export type { AmarWaveConfig, AmarWaveEventMap, AuthOptions, BeamsConfig, BeamsState, ChannelEventMap, ClusterName, ConnectionState, EventListener, GlobalEventListener, ResolvedConfig, Transport };
