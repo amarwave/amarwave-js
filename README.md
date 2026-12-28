@@ -43,7 +43,7 @@ No build step. Drop into any HTML file and open directly in a browser.
 <!DOCTYPE html>
 <html>
 <head>
-  <script src="https://unpkg.com/amarwave-js@2.2.0/dist/amarwave.min.js"></script>
+  <script src="https://unpkg.com/amarwave-js@2.2.1/dist/amarwave.min.js"></script>
 </head>
 <body>
 <script>
@@ -431,7 +431,7 @@ No install needed — import directly from npm.
 
 ```ts
 // app.ts
-import AmarWave from 'npm:amarwave-js@2.2.0';
+import AmarWave from 'npm:amarwave-js@2.2.1';
 
 const aw = new AmarWave({
   appKey:    'YOUR_APP_KEY',
@@ -556,7 +556,7 @@ How to send, and how your server confirms a user: [Push Notifications guide](htt
 | `appKey` | `string` | — | App key **(required)** |
 | `appSecret` | `string` | — | App secret — for client-side HMAC auth |
 | `cluster` | `string` | `"default"` | `"default"` → amarwave.com |
-| `forceTLS` | `boolean` | `false` | Force `wss://` + `https://` |
+| `forceTLS` | `boolean` | `true` | Use `wss://` and `https://`. Off by default only for a [local server](#local-development) |
 | `apiPath` | `string` | `"/api/v1/trigger"` | Trigger endpoint path |
 | `wsPath` | `string` | `"/ws"` | WebSocket upgrade path |
 | `authEndpoint` | `string` | `"/broadcasting/auth"` | Server URL for private/presence auth |
@@ -566,6 +566,26 @@ How to send, and how your server confirms a user: [Push Notifications guide](htt
 | `maxReconnectDelay` | `number` | `30000` | Max delay ms |
 
 ---
+
+## Local development
+
+TLS (`wss://` and `https://`) is on by default. So this code works the same on `localhost` and in production:
+
+```js
+const aw = new AmarWave({ appKey: 'YOUR_APP_KEY', cluster: 'default' });
+```
+
+What counts is the server that you connect to, not where your app runs. TLS is off by default only for a server on your own PC or network:
+
+- `localhost`, and names that end with `.localhost`
+- `127.x.x.x` and `::1`
+- `10.x.x.x`, `172.16.x.x` to `172.31.x.x` and `192.168.x.x`
+
+```js
+const aw = new AmarWave({ appKey: 'YOUR_APP_KEY', wsHost: 'localhost', wsPort: 3001, apiPort: 8000 });
+```
+
+For any other server without TLS, also a name like `mypc.local`, set `forceTLS: false`. Your own `true` or `false` always wins.
 
 ## CI / CD
 

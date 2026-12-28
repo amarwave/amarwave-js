@@ -49,8 +49,8 @@ export interface AmarWaveConfig {
      */
     wsPath?: string;
     /**
-     * Force WSS (secure WebSocket) and HTTPS for all connections.
-     * @default false
+     * `true`: always `wss://` and `https://`. `false`: plain `ws://` and `http://`.
+     * @default true, and false only for a local server (localhost or a private network IP address)
      */
     forceTLS?: boolean;
     /**

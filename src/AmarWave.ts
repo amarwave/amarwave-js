@@ -4,6 +4,7 @@ import { Connection }      from './Connection';
 import { hmacSHA256, uid } from './crypto';
 import { CLUSTERS }        from './clusters';
 import { Beams }           from './Beams';
+import { isLocalServer }   from './tls';
 import type {
   AmarWaveConfig,
   BeamsConfig,
@@ -46,6 +47,7 @@ export class AmarWave extends EventEmitter {
   // ── Private ───────────────────────────────────────────────────────────────
 
   private _cfg:         ResolvedConfig;
+  private _apiTLS:      boolean;
   private _ws:          WebSocket | null = null;
   private _channels:    Record<string, Channel> = {};
   private _retries:     number = 0;
@@ -60,6 +62,8 @@ export class AmarWave extends EventEmitter {
   constructor(config: AmarWaveConfig) {
     super();
 
+    const cluster = config.cluster ?? 'default';
+
     const raw: ResolvedConfig = {
       appKey:            config.appKey             ?? '',
       appSecret:         config.appSecret          ?? '',
@@ -70,8 +74,9 @@ export class AmarWave extends EventEmitter {
       apiPort:           config.apiPort            ?? 8000,
       apiPath:           config.apiPath            ?? '/api/v1/trigger',
       wsPath:            config.wsPath             ?? '/ws',
-      forceTLS:          config.forceTLS           ?? false,
-      cluster:           config.cluster            ?? 'default',
+      // A cluster that is not in the list is used as the hostname
+      forceTLS:          config.forceTLS           ?? !isLocalServer(cluster, config.wsHost || cluster),
+      cluster,
       authEndpoint:      config.authEndpoint       ?? '/broadcasting/auth',
       auth:              config.auth               ?? { headers: {} },
       reconnectDelay:    config.reconnectDelay     ?? 1000,
@@ -120,6 +125,7 @@ export class AmarWave extends EventEmitter {
     if (!raw.apiHost) raw.apiHost = raw.wsHost;
 
     this._cfg       = raw;
+    this._apiTLS    = config.forceTLS ?? !isLocalServer(cluster, raw.apiHost);
     this.connection = new Connection(() => this.socketId);
   }
 
@@ -232,7 +238,7 @@ export class AmarWave extends EventEmitter {
   private _apiOrigin(): string {
     const c = this._cfg;
     // Port 443 implies HTTPS regardless of forceTLS (cloud cluster resolves to 443)
-    const useTLS      = c.forceTLS || c.apiPort === 443;
+    const useTLS      = this._apiTLS || c.apiPort === 443;
     const proto       = useTLS ? 'https' : 'http';
     const defaultPort = useTLS ? 443 : 80;
     const portStr     = c.apiPort === defaultPort ? '' : `:${c.apiPort}`;

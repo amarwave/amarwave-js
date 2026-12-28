@@ -1,5 +1,5 @@
 /*!
- * AmarWave JS Client v2.2.0
+ * AmarWave JS Client v2.2.1
  * Real-time WebSocket client for AmarWave servers
  * (c) 2024 AmarWave — MIT License
  * https://amarwave.io
@@ -596,6 +596,18 @@ function encode(buffer) {
         .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+/** 10.x.x.x, 127.x.x.x, 172.16.x.x to 172.31.x.x and 192.168.x.x */
+const LOCAL_IPV4 = /^(?:(?:10|127)(?:\.\d{1,3}){3}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|192\.168(?:\.\d{1,3}){2})$/;
+/**
+ * True for a server on the developer's own PC or local network. TLS is off by default
+ * only for these. Looks at the text of the host and makes no DNS lookup.
+ */
+function isLocalServer(cluster, host) {
+    const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+    return cluster.toLowerCase() === 'local' ||
+        h === 'localhost' || h.endsWith('.localhost') || h === '::1' || LOCAL_IPV4.test(h);
+}
+
 /**
  * AmarWave real-time WebSocket client.
  *
@@ -608,7 +620,7 @@ function encode(buffer) {
 class AmarWave extends EventEmitter {
     // ─── Constructor ──────────────────────────────────────────────────────────
     constructor(config) {
-        var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q, _r, _s, _t, _u, _v, _w;
+        var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q, _r, _s, _t, _u, _v, _w, _x;
         super();
         // ── Public ────────────────────────────────────────────────────────────────
         /** Socket ID assigned by the server. `null` when disconnected. */
@@ -623,18 +635,20 @@ class AmarWave extends EventEmitter {
         this._pongTimer = null;
         this._reTimer = null;
         this._beams = null;
+        const cluster = (_a = config.cluster) !== null && _a !== void 0 ? _a : 'default';
         const raw = {
-            appKey: (_a = config.appKey) !== null && _a !== void 0 ? _a : '',
-            appSecret: (_b = config.appSecret) !== null && _b !== void 0 ? _b : '',
-            wsHost: (_c = config.wsHost) !== null && _c !== void 0 ? _c : 'localhost',
-            wsPort: (_d = config.wsPort) !== null && _d !== void 0 ? _d : 3001,
-            wssPort: (_e = config.wssPort) !== null && _e !== void 0 ? _e : 443,
-            apiHost: (_f = config.apiHost) !== null && _f !== void 0 ? _f : '',
-            apiPort: (_g = config.apiPort) !== null && _g !== void 0 ? _g : 8000,
-            apiPath: (_h = config.apiPath) !== null && _h !== void 0 ? _h : '/api/v1/trigger',
-            wsPath: (_j = config.wsPath) !== null && _j !== void 0 ? _j : '/ws',
-            forceTLS: (_k = config.forceTLS) !== null && _k !== void 0 ? _k : false,
-            cluster: (_l = config.cluster) !== null && _l !== void 0 ? _l : 'default',
+            appKey: (_b = config.appKey) !== null && _b !== void 0 ? _b : '',
+            appSecret: (_c = config.appSecret) !== null && _c !== void 0 ? _c : '',
+            wsHost: (_d = config.wsHost) !== null && _d !== void 0 ? _d : 'localhost',
+            wsPort: (_e = config.wsPort) !== null && _e !== void 0 ? _e : 3001,
+            wssPort: (_f = config.wssPort) !== null && _f !== void 0 ? _f : 443,
+            apiHost: (_g = config.apiHost) !== null && _g !== void 0 ? _g : '',
+            apiPort: (_h = config.apiPort) !== null && _h !== void 0 ? _h : 8000,
+            apiPath: (_j = config.apiPath) !== null && _j !== void 0 ? _j : '/api/v1/trigger',
+            wsPath: (_k = config.wsPath) !== null && _k !== void 0 ? _k : '/ws',
+            // A cluster that is not in the list is used as the hostname
+            forceTLS: (_l = config.forceTLS) !== null && _l !== void 0 ? _l : !isLocalServer(cluster, config.wsHost || cluster),
+            cluster,
             authEndpoint: (_m = config.authEndpoint) !== null && _m !== void 0 ? _m : '/broadcasting/auth',
             auth: (_o = config.auth) !== null && _o !== void 0 ? _o : { headers: {} },
             reconnectDelay: (_p = config.reconnectDelay) !== null && _p !== void 0 ? _p : 1000,
@@ -666,7 +680,7 @@ class AmarWave extends EventEmitter {
                             (clusterCfg.api.startsWith('https') ? 443 : 80);
                     }
                 }
-                catch ( /* leave defaults if URL parse fails */_x) { /* leave defaults if URL parse fails */ }
+                catch ( /* leave defaults if URL parse fails */_y) { /* leave defaults if URL parse fails */ }
             }
             else if (raw.cluster && raw.cluster !== 'default') {
                 // Raw hostname passed as cluster (e.g. 'amarwave.com', 'localhost')
@@ -682,6 +696,7 @@ class AmarWave extends EventEmitter {
         if (!raw.apiHost)
             raw.apiHost = raw.wsHost;
         this._cfg = raw;
+        this._apiTLS = (_x = config.forceTLS) !== null && _x !== void 0 ? _x : !isLocalServer(cluster, raw.apiHost);
         this.connection = new Connection(() => this.socketId);
     }
     // ─── Public API ───────────────────────────────────────────────────────────
@@ -782,7 +797,7 @@ class AmarWave extends EventEmitter {
     _apiOrigin() {
         const c = this._cfg;
         // Port 443 implies HTTPS regardless of forceTLS (cloud cluster resolves to 443)
-        const useTLS = c.forceTLS || c.apiPort === 443;
+        const useTLS = this._apiTLS || c.apiPort === 443;
         const proto = useTLS ? 'https' : 'http';
         const defaultPort = useTLS ? 443 : 80;
         const portStr = c.apiPort === defaultPort ? '' : `:${c.apiPort}`;

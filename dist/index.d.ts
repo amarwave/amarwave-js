@@ -49,8 +49,8 @@ interface AmarWaveConfig {
      */
     wsPath?: string;
     /**
-     * Force WSS (secure WebSocket) and HTTPS for all connections.
-     * @default false
+     * `true`: always `wss://` and `https://`. `false`: plain `ws://` and `http://`.
+     * @default true, and false only for a local server (localhost or a private network IP address)
      */
     forceTLS?: boolean;
     /**
@@ -388,6 +388,7 @@ declare class AmarWave extends EventEmitter {
     /** Pusher-compatible connection proxy. Exposes `.state` and `.socket_id`. */
     readonly connection: Connection;
     private _cfg;
+    private _apiTLS;
     private _ws;
     private _channels;
     private _retries;

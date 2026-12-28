@@ -3,7 +3,7 @@ import resolve     from '@rollup/plugin-node-resolve';
 import dts         from 'rollup-plugin-dts';
 
 const banner = `/*!
- * AmarWave JS Client v2.2.0
+ * AmarWave JS Client v2.2.1
  * Real-time WebSocket client for AmarWave servers
  * (c) 2024 AmarWave — MIT License
  * https://amarwave.io

@@ -20,6 +20,7 @@ export declare class AmarWave extends EventEmitter {
     /** Pusher-compatible connection proxy. Exposes `.state` and `.socket_id`. */
     readonly connection: Connection;
     private _cfg;
+    private _apiTLS;
     private _ws;
     private _channels;
     private _retries;
