@@ -80,6 +80,8 @@ export declare class AmarWave extends EventEmitter {
     private _apiOrigin;
     /** @internal Called by Channel.publish() and aw.publish(). */
     _httpPublish(channelName: string, event: string, data: unknown): Promise<boolean>;
+    /** @internal Called by Channel.sendClientEvent(). */
+    _sendClientEvent(channel: string, event: string, data: unknown): boolean;
     private _buildWsURL;
     private _openSocket;
     private _onOpen;

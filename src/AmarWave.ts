@@ -10,12 +10,15 @@ import type {
   ResolvedConfig,
   ConnectionState,
   EventListener,
+  Member,
 } from './types';
 
 interface WsMessage {
   event:    string;
   channel?: string;
   data?:    unknown;
+  /** Place of the event in the channel, for getting missed events later. */
+  id?:      string;
 }
 
 /**
@@ -266,6 +269,13 @@ export class AmarWave extends EventEmitter {
     }
   }
 
+  /** @internal Called by Channel.sendClientEvent(). */
+  _sendClientEvent(channel: string, event: string, data: unknown): boolean {
+    if (this._ws?.readyState !== WebSocket.OPEN) return false;
+    this._ws.send(JSON.stringify({ event, channel, data }));
+    return true;
+  }
+
   // ─── WebSocket lifecycle ──────────────────────────────────────────────────
 
   private _buildWsURL(): string {
@@ -278,7 +288,7 @@ export class AmarWave extends EventEmitter {
     const port        = useTLS ? c.wssPort : c.wsPort;
     const defaultPort = useTLS ? 443 : 80;
     const portStr     = port === defaultPort ? '' : `:${port}`;
-    return `${proto}://${c.wsHost}${portStr}${c.wsPath}?app_key=${encodeURIComponent(c.appKey)}`;
+    return `${proto}://${c.wsHost}${portStr}${c.wsPath}?app_key=${encodeURIComponent(c.appKey)}&members=1`;
   }
 
   private _openSocket(): void {
@@ -344,6 +354,8 @@ export class AmarWave extends EventEmitter {
         const ch = this._channels[msg.channel ?? ''];
         if (ch) {
           ch.subscribed = true;
+          ch._lastEventId ??= msg.id;
+          ch._setMembers(msg.data);
           ch._fireEvent('subscribed', msg.data);
           ch._fireEvent('amarwave_internal:subscription_succeeded', msg.data);
           ch._flushQueue();
@@ -357,9 +369,18 @@ export class AmarWave extends EventEmitter {
         break;
       }
 
+      case 'amarwave_internal:member_added':
+      case 'amarwave_internal:member_removed': {
+        const ch = this._channels[msg.channel ?? ''];
+        if (ch) ch._memberEvent(msg.event.endsWith('added'), msg.data as Member);
+        break;
+      }
+
       default:
         if (msg.channel && this._channels[msg.channel]) {
-          this._channels[msg.channel]._fireEvent(msg.event, msg.data);
+          const ch = this._channels[msg.channel];
+          if (msg.id) ch._lastEventId = msg.id;
+          ch._fireEvent(msg.event, msg.data);
         }
         // Bubble to instance listeners
         this._emit(msg.event, { channel: msg.channel, data: msg.data });
@@ -436,6 +457,9 @@ export class AmarWave extends EventEmitter {
       return;
     }
 
+    // After a reconnect the server first sends what this channel missed.
+    if (ch._lastEventId) payload.data['last_event_id'] = ch._lastEventId;
+    ch._setMe(payload.data['channel_data']);
     this._rawSend(payload);
   }
 

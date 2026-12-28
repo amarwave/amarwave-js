@@ -43,7 +43,7 @@ No build step. Drop into any HTML file and open directly in a browser.
 <!DOCTYPE html>
 <html>
 <head>
-  <script src="https://unpkg.com/amarwave-js@2.0.7/dist/amarwave.min.js"></script>
+  <script src="https://unpkg.com/amarwave-js@2.2.0/dist/amarwave.min.js"></script>
 </head>
 <body>
 <script>
@@ -431,7 +431,7 @@ No install needed — import directly from npm.
 
 ```ts
 // app.ts
-import AmarWave from 'npm:amarwave-js@2.0.7';
+import AmarWave from 'npm:amarwave-js@2.2.0';
 
 const aw = new AmarWave({
   appKey:    'YOUR_APP_KEY',
@@ -513,6 +513,23 @@ aw.subscribe('presence-lobby');  // presence — needs appSecret or authEndpoint
 ```
 
 ---
+
+## Who is online, client events and missed events
+
+```js
+const room = aw.subscribe('presence-room');
+
+room.bind('subscribed', () => console.log(room.memberCount, room.members, room.me));
+room.bind('member_added', ({ user_id, user_info }) => console.log('Joined', user_id, user_info));
+room.bind('member_removed', ({ user_id }) => console.log('Left', user_id));
+
+room.sendClientEvent('typing', { on: true });
+room.bind('client-typing', (data) => console.log(data.on));
+```
+
+`sendClientEvent` sends to the other members without your server. It works on `private-` and `presence-` channels and gives `false` when you are not subscribed yet.
+
+After a lost connection the package joins your channels again and gets the events it missed. AmarWave keeps about the last 500 events of a channel, for up to 24 hours.
 
 ## Beams — push notifications
 

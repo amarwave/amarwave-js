@@ -131,6 +131,10 @@ interface AmarWaveEventMap {
 interface ChannelEventMap {
     /** Fired when the server confirms the subscription. */
     subscribed: unknown;
+    /** Somebody joined a presence channel. */
+    member_added: Member;
+    /** Somebody left a presence channel. */
+    member_removed: Member;
     /** Fired when subscription fails (server rejected). */
     error: string | Error;
     /** Fired on reconnect re-subscription confirmation. */
@@ -152,6 +156,12 @@ interface BeamsState {
     deviceId: string;
     userId: string | null;
     interests: string[];
+}
+/** A person on a `presence-` channel, as in `member_added` and `member_removed`. */
+interface Member<T = unknown> {
+    user_id: string;
+    /** What your server signed. Not there in `member_removed`. */
+    user_info?: T;
 }
 type EventListener<T = unknown> = (data: T) => void;
 type GlobalEventListener = (event: string, data: unknown) => void;
@@ -202,6 +212,15 @@ declare class Channel extends EventEmitter {
     readonly name: string;
     /** `true` once the server has confirmed the subscription. */
     subscribed: boolean;
+    /**
+     * Who is on a `presence-` channel: `user_info` by `user_id`. Filled when
+     * `subscribed` fires and kept up to date. Empty for other channels.
+     */
+    members: Record<string, unknown>;
+    /** You on a `presence-` channel, as your server signed it. */
+    me: Member | null;
+    /** @internal The last event received, or where the subscription started. */
+    _lastEventId?: string;
     /** @internal Back-reference to the parent AmarWave client. */
     private _aw;
     /** @internal Publishes queued before subscription was confirmed. */
@@ -209,6 +228,7 @@ declare class Channel extends EventEmitter {
     /** @internal */
     constructor(name: string, client: {
         _httpPublish(channel: string, event: string, data: unknown): Promise<boolean>;
+        _sendClientEvent(channel: string, event: string, data: unknown): boolean;
     });
     /**
      * Listen for a specific event on this channel.
@@ -240,10 +260,30 @@ declare class Channel extends EventEmitter {
      * @deprecated Use `publish()` instead.
      */
     trigger<T = unknown>(event: string, data: T): Promise<boolean>;
+    /** How many people are on this `presence-` channel. */
+    get memberCount(): number;
+    /**
+     * Send an event straight to the others on this `private-` or `presence-`
+     * channel, for example "is typing". Needs no App Secret. You do not get your
+     * own event, and it is not sent again after a reconnect.
+     *
+     * The name gets `client-` in front if it is not there yet, so the others bind
+     * `client-typing` here. Returns `false` when not subscribed.
+     *
+     * @example
+     * ch.sendClientEvent('typing', { name: 'Ali' });
+     */
+    sendClientEvent<T = unknown>(event: string, data: T): boolean;
     /** @internal Called by AmarWave when subscription_succeeded arrives. */
     _flushQueue(): void;
     /** @internal Delegate to base emitter. */
     _fireEvent(event: string, data?: unknown): void;
+    /** @internal Reads who this user is from the signed channel_data. */
+    _setMe(channelData?: string): void;
+    /** @internal Replaces the member list after a subscription. */
+    _setMembers(data: unknown): void;
+    /** @internal */
+    _memberEvent(added: boolean, member: Member): void;
 }
 
 /**
@@ -408,6 +448,8 @@ declare class AmarWave extends EventEmitter {
     private _apiOrigin;
     /** @internal Called by Channel.publish() and aw.publish(). */
     _httpPublish(channelName: string, event: string, data: unknown): Promise<boolean>;
+    /** @internal Called by Channel.sendClientEvent(). */
+    _sendClientEvent(channel: string, event: string, data: unknown): boolean;
     private _buildWsURL;
     private _openSocket;
     private _onOpen;
@@ -437,4 +479,4 @@ interface ClusterEntry {
 declare const CLUSTERS: Partial<Record<ClusterName, ClusterEntry>>;
 
 export { AmarWave, Beams, BeamsError, CLUSTERS, Channel, Connection, EventEmitter, AmarWave as default };
-export type { AmarWaveConfig, AmarWaveEventMap, AuthOptions, BeamsConfig, BeamsState, ChannelEventMap, ClusterName, ConnectionState, EventListener, GlobalEventListener, ResolvedConfig, Transport };
+export type { AmarWaveConfig, AmarWaveEventMap, AuthOptions, BeamsConfig, BeamsState, ChannelEventMap, ClusterName, ConnectionState, EventListener, GlobalEventListener, Member, ResolvedConfig, Transport };

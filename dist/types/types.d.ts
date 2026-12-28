@@ -131,6 +131,10 @@ export interface AmarWaveEventMap {
 export interface ChannelEventMap {
     /** Fired when the server confirms the subscription. */
     subscribed: unknown;
+    /** Somebody joined a presence channel. */
+    member_added: Member;
+    /** Somebody left a presence channel. */
+    member_removed: Member;
     /** Fired when subscription fails (server rejected). */
     error: string | Error;
     /** Fired on reconnect re-subscription confirmation. */
@@ -152,6 +156,12 @@ export interface BeamsState {
     deviceId: string;
     userId: string | null;
     interests: string[];
+}
+/** A person on a `presence-` channel, as in `member_added` and `member_removed`. */
+export interface Member<T = unknown> {
+    user_id: string;
+    /** What your server signed. Not there in `member_removed`. */
+    user_info?: T;
 }
 export type EventListener<T = unknown> = (data: T) => void;
 export type GlobalEventListener = (event: string, data: unknown) => void;

@@ -3,7 +3,7 @@ import resolve     from '@rollup/plugin-node-resolve';
 import dts         from 'rollup-plugin-dts';
 
 const banner = `/*!
- * AmarWave JS Client v2.1.0
+ * AmarWave JS Client v2.2.0
  * Real-time WebSocket client for AmarWave servers
  * (c) 2024 AmarWave — MIT License
  * https://amarwave.io
@@ -50,7 +50,9 @@ const nodeEsmEntry = () => ({
       type:     'asset',
       fileName: 'amarwave.node.mjs',
       source:
-        "import cjs from './amarwave.cjs';\n\n" +
+        "import * as all from './amarwave.cjs';\n\n" +
+        '// Node.js puts everything in the default export. Bundlers such as Next.js do not.\n' +
+        'const cjs = all.default.default ? all.default : all;\n' +
         `export const { ${names.join(', ')} } = cjs;\n` +
         'export default cjs.default;\n',
     });

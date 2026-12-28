@@ -31,6 +31,7 @@ export type {
   ChannelEventMap,
   EventListener,
   GlobalEventListener,
+  Member,
 } from './types';
 
 // Default export = AmarWave class (for UMD / script tag usage)
