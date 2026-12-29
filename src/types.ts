@@ -105,7 +105,13 @@ export interface AmarWaveConfig {
   authEndpoint?: string;
 
   /**
-   * Extra options (e.g. custom headers) sent to `authEndpoint`.
+   * Server endpoint that confirms the user for `signin()`.
+   * @default "/broadcasting/user-auth"
+   */
+  userAuthEndpoint?: string;
+
+  /**
+   * Extra options (e.g. custom headers) sent to `authEndpoint` and `userAuthEndpoint`.
    * @default {}
    */
   auth?: AuthOptions;
@@ -173,6 +179,20 @@ export interface ResolvedConfig extends Required<AmarWaveConfig> {
   wsPath: string;
 }
 
+// ─── Users ───────────────────────────────────────────────────────────────────
+
+/** A user, as your server signs them. Everything but `id` is up to you. */
+export interface UserData {
+  id: string | number;
+  [key: string]: unknown;
+}
+
+/** What `userAuthEndpoint` answers. */
+export interface UserAuth {
+  auth:      string;
+  user_data: string;
+}
+
 // ─── Event maps ──────────────────────────────────────────────────────────────
 
 /** Events emitted on the AmarWave instance (connection-level). */
@@ -192,6 +212,8 @@ export interface ChannelEventMap {
   member_added: Member;
   /** Somebody left a presence channel. */
   member_removed: Member;
+  /** A `cache-` channel has no last event for you. */
+  cache_miss: undefined;
   /** Fired when subscription fails (server rejected). */
   error:      string | Error;
   /** Fired on reconnect re-subscription confirmation. */

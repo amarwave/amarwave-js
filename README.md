@@ -505,6 +505,7 @@ curl -X POST https://amarwave.com/api/v1/trigger \
 | *(none)* | Public | No |
 | `private-` | Private | Yes — HMAC signed |
 | `presence-` | Presence | Yes — tracks members |
+| `cache-` | Cache (also `private-cache-`, `presence-cache-`) | Like the type without `cache-` |
 
 ```ts
 aw.subscribe('public-chat');     // public
@@ -530,6 +531,49 @@ room.bind('client-typing', (data) => console.log(data.on));
 `sendClientEvent` sends to the other members without your server. It works on `private-` and `presence-` channels and gives `false` when you are not subscribed yet.
 
 After a lost connection the package joins your channels again and gets the events it missed. AmarWave keeps about the last 500 events of a channel, for up to 24 hours.
+
+## Send to one user
+
+```js
+aw.user.bind('signed_in', (user) => console.log('Signed in', user.id));
+aw.user.bind('new-order', (order) => console.log(order));
+aw.user.bind('error', (message) => console.log('Sign-in failed:', message));
+aw.signin();
+```
+
+The sign-in uses `userAuthEndpoint` (default `/broadcasting/user-auth`) on your server, with the headers of `auth`. Your server answers with `{"auth": "...", "user_data": "..."}`; the AmarWave server packages make this for you with `authenticateUser`. See [Users](https://amarwave.com/docs/users).
+
+After a reconnect the package signs in again and gets the events it missed. Use `aw.connect()` to come back after your server disconnected the user.
+
+On your Node.js server:
+
+```js
+const aw = new AmarWave({ appKey: 'YOUR_APP_KEY', appSecret: 'YOUR_APP_SECRET' });
+
+// The page asks this address when it calls aw.signin()
+app.post('/broadcasting/user-auth', requireLogin, async (req, res) => {
+  res.json(await aw.authenticateUser(req.body.socket_id, { id: String(req.user.id), name: req.user.name }));
+});
+
+await aw.sendToUser('42', 'new-order', { total: 90 });
+await aw.disconnectUser('42');
+```
+
+Take the user from your own login, never from the request: whoever gets a signature for user 42 also gets the messages of user 42.
+
+`disconnectUser` closes every connection of the user on all devices, and the package does not reconnect by itself. The user can sign in again, unless your server refuses it.
+
+## Cache channels
+
+Put `cache-` in front of a channel name, or `private-cache-` and `presence-cache-`. AmarWave keeps the last event for 30 minutes, and a new subscriber gets it at once. If there is none, you get `cache_miss`.
+
+```js
+const price = aw.subscribe('cache-price');
+price.bind('update', (data) => console.log(data));
+price.bind('cache_miss', () => console.log('No price yet'));
+```
+
+---
 
 ## Beams — push notifications
 

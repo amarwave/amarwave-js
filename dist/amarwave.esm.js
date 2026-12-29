@@ -243,6 +243,58 @@ class Connection extends EventEmitter {
     }
 }
 
+/** Start of the channel that carries the events for one user. */
+const USER_CHANNEL = '#server-to-user-';
+/**
+ * The signed-in user, as `aw.user`. Bind the events here that your server sends
+ * with `sendToUser()`.
+ *
+ * - `signed_in`: the server confirmed the user, events can arrive now.
+ * - `error`: the sign-in failed.
+ *
+ * @example
+ * aw.user.bind('new-order', order => console.log(order));
+ * aw.signin();
+ */
+class User extends EventEmitter {
+    constructor() {
+        super(...arguments);
+        /** ID of the signed-in user. `null` before the sign-in and when disconnected. */
+        this.id = null;
+        /** Everything your server signed about the user. */
+        this.data = null;
+        /** @internal Kept over a reconnect, so that missed events arrive. */
+        this._channel = null;
+    }
+    /** @internal */
+    _signedIn(data, client) {
+        var _a;
+        this.id = String(data['id']);
+        this.data = data;
+        const name = USER_CHANNEL + this.id;
+        if (((_a = this._channel) === null || _a === void 0 ? void 0 : _a.name) !== name) {
+            this._channel = new Channel(name, client).bind_global((event, d) => {
+                if (event === 'subscribed')
+                    this._emit('signed_in', this.data);
+                else if (!event.startsWith('amarwave'))
+                    this._emit(event, d);
+            });
+        }
+        return this._channel;
+    }
+    /** @internal */
+    _left() {
+        this.id = null;
+        this.data = null;
+        if (this._channel)
+            this._channel.subscribed = false;
+    }
+    /** @internal */
+    _failed(message) {
+        this._emit('error', message);
+    }
+}
+
 /**
  * Compute HMAC-SHA256 and return as lowercase hex string.
  * Uses the WebCrypto API (available in all modern browsers and Node 18+).
@@ -581,6 +633,8 @@ function isLocalServer(cluster, host) {
         h === 'localhost' || h.endsWith('.localhost') || h === '::1' || LOCAL_IPV4.test(h);
 }
 
+/** Close code of the server after `disconnectUser()`. */
+const USER_DISCONNECTED = 4009;
 /**
  * AmarWave real-time WebSocket client.
  *
@@ -593,13 +647,15 @@ function isLocalServer(cluster, host) {
 class AmarWave extends EventEmitter {
     // ─── Constructor ──────────────────────────────────────────────────────────
     constructor(config) {
-        var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q, _r, _s, _t, _u, _v, _w, _x;
+        var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q, _r, _s, _t, _u, _v, _w, _x, _y;
         super();
         // ── Public ────────────────────────────────────────────────────────────────
         /** Socket ID assigned by the server. `null` when disconnected. */
         this.socketId = null;
         /** Current connection state. */
         this.state = 'initialized';
+        /** The signed-in user. See `signin()`. */
+        this.user = new User();
         this._ws = null;
         this._channels = {};
         this._retries = 0;
@@ -608,6 +664,7 @@ class AmarWave extends EventEmitter {
         this._pongTimer = null;
         this._reTimer = null;
         this._beams = null;
+        this._signin = false;
         const cluster = (_a = config.cluster) !== null && _a !== void 0 ? _a : 'default';
         const raw = {
             appKey: (_b = config.appKey) !== null && _b !== void 0 ? _b : '',
@@ -623,19 +680,20 @@ class AmarWave extends EventEmitter {
             forceTLS: (_l = config.forceTLS) !== null && _l !== void 0 ? _l : !isLocalServer(cluster, config.wsHost || cluster),
             cluster,
             authEndpoint: (_m = config.authEndpoint) !== null && _m !== void 0 ? _m : '/broadcasting/auth',
-            auth: (_o = config.auth) !== null && _o !== void 0 ? _o : { headers: {} },
-            reconnectDelay: (_p = config.reconnectDelay) !== null && _p !== void 0 ? _p : 1000,
-            maxReconnectDelay: (_q = config.maxReconnectDelay) !== null && _q !== void 0 ? _q : 30000,
-            maxRetries: (_r = config.maxRetries) !== null && _r !== void 0 ? _r : 5,
-            activityTimeout: (_s = config.activityTimeout) !== null && _s !== void 0 ? _s : 120000,
-            pongTimeout: (_t = config.pongTimeout) !== null && _t !== void 0 ? _t : 30000,
-            disableStats: (_u = config.disableStats) !== null && _u !== void 0 ? _u : false,
-            enabledTransports: (_v = config.enabledTransports) !== null && _v !== void 0 ? _v : ['ws'],
+            userAuthEndpoint: (_o = config.userAuthEndpoint) !== null && _o !== void 0 ? _o : '/broadcasting/user-auth',
+            auth: (_p = config.auth) !== null && _p !== void 0 ? _p : { headers: {} },
+            reconnectDelay: (_q = config.reconnectDelay) !== null && _q !== void 0 ? _q : 1000,
+            maxReconnectDelay: (_r = config.maxReconnectDelay) !== null && _r !== void 0 ? _r : 30000,
+            maxRetries: (_s = config.maxRetries) !== null && _s !== void 0 ? _s : 5,
+            activityTimeout: (_t = config.activityTimeout) !== null && _t !== void 0 ? _t : 120000,
+            pongTimeout: (_u = config.pongTimeout) !== null && _u !== void 0 ? _u : 30000,
+            disableStats: (_v = config.disableStats) !== null && _v !== void 0 ? _v : false,
+            enabledTransports: (_w = config.enabledTransports) !== null && _w !== void 0 ? _w : ['ws'],
         };
         // Resolve cluster → fill wsHost/wsPort/wssPort/apiHost/apiPort
         // Only when the caller did NOT explicitly provide wsHost.
         if (!config.wsHost) {
-            const clusterKey = ((_w = raw.cluster) !== null && _w !== void 0 ? _w : 'default').toLowerCase();
+            const clusterKey = ((_x = raw.cluster) !== null && _x !== void 0 ? _x : 'default').toLowerCase();
             const clusterCfg = CLUSTERS[clusterKey];
             const useTLS = raw.forceTLS || raw.enabledTransports.includes('wss');
             if (clusterCfg) {
@@ -653,7 +711,7 @@ class AmarWave extends EventEmitter {
                             (clusterCfg.api.startsWith('https') ? 443 : 80);
                     }
                 }
-                catch ( /* leave defaults if URL parse fails */_y) { /* leave defaults if URL parse fails */ }
+                catch ( /* leave defaults if URL parse fails */_z) { /* leave defaults if URL parse fails */ }
             }
             else if (raw.cluster && raw.cluster !== 'default') {
                 // Raw hostname passed as cluster (e.g. 'amarwave.com', 'localhost')
@@ -669,7 +727,7 @@ class AmarWave extends EventEmitter {
         if (!raw.apiHost)
             raw.apiHost = raw.wsHost;
         this._cfg = raw;
-        this._apiTLS = (_x = config.forceTLS) !== null && _x !== void 0 ? _x : !isLocalServer(cluster, raw.apiHost);
+        this._apiTLS = (_y = config.forceTLS) !== null && _y !== void 0 ? _y : !isLocalServer(cluster, raw.apiHost);
         this.connection = new Connection(() => this.socketId);
     }
     // ─── Public API ───────────────────────────────────────────────────────────
@@ -747,6 +805,64 @@ class AmarWave extends EventEmitter {
         return this._httpPublish(channelName, event, data);
     }
     /**
+     * Say which user is on this connection. Your server at `userAuthEndpoint`
+     * confirms it, with `authenticateUser()`. After a reconnect it is done again.
+     * Auto-connects if needed.
+     *
+     * @example
+     * aw.user.bind('new-order', order => console.log(order));
+     * aw.signin();
+     */
+    signin() {
+        this._signin = true;
+        if (this.state !== 'connected')
+            this.connect();
+        else if (this.user.id === null)
+            void this._doSignin();
+        return this;
+    }
+    /**
+     * Send an event to every device on which a user is signed in. For your server:
+     * needs the App Secret.
+     *
+     * @example
+     * await aw.sendToUser('user-12', 'new-order', { id: 5 });
+     */
+    sendToUser(userId, event, data) {
+        return this._httpPublish(USER_CHANNEL + userId, event, data);
+    }
+    /**
+     * Close every connection on which a user is signed in. For your server: needs
+     * the App Secret. The user can connect again, unless your `userAuthEndpoint`
+     * refuses them.
+     */
+    disconnectUser(userId) {
+        return this._httpPost('/api/v1/users/disconnect', { user_id: userId }, 'disconnectUser');
+    }
+    /**
+     * The answer of your `userAuthEndpoint`. For your server: needs the App Secret.
+     * Take the user from your own login, never from the request.
+     *
+     * @example
+     * app.post('/broadcasting/user-auth', async (req, res) => {
+     *   res.json(await aw.authenticateUser(req.body.socket_id, { id: req.user.id }));
+     * });
+     */
+    async authenticateUser(socketId, user) {
+        var _a;
+        // The browser sends the socket ID. With a ":" it could change what is signed.
+        if (!/^[\w-]+\.[\w-]+$/.test(socketId))
+            throw new Error('Invalid socket ID');
+        if (!this._cfg.appSecret)
+            throw new Error('authenticateUser() needs appSecret');
+        const id = String((_a = user === null || user === void 0 ? void 0 : user.id) !== null && _a !== void 0 ? _a : '');
+        if (!id || id.length > 164)
+            throw new Error('The user needs an id of 1 to 164 characters');
+        const user_data = JSON.stringify(Object.assign(Object.assign({}, user), { id }));
+        const signature = await hmacSHA256(this._cfg.appSecret, `${socketId}::user::${user_data}`);
+        return { auth: `${this._cfg.appKey}:${signature}`, user_data };
+    }
+    /**
      * Push notifications in the browser. Needs a key with Beams turned on, and
      * `amarwave-sw.js` on your website. Does not open a WebSocket.
      *
@@ -779,29 +895,25 @@ class AmarWave extends EventEmitter {
     // ─── HTTP publish ─────────────────────────────────────────────────────────
     /** @internal Called by Channel.publish() and aw.publish(). */
     async _httpPublish(channelName, event, data) {
+        return this._httpPost(this._cfg.apiPath, { channel: channelName, name: event, data }, 'publish');
+    }
+    async _httpPost(path, body, what) {
         const c = this._cfg;
-        const url = this._apiOrigin() + c.apiPath;
         try {
-            const res = await fetch(url, {
+            const res = await fetch(this._apiOrigin() + path, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    app_key: c.appKey,
-                    app_secret: c.appSecret,
-                    channel: channelName,
-                    name: event,
-                    data,
-                }),
+                body: JSON.stringify(Object.assign({ app_key: c.appKey, app_secret: c.appSecret }, body)),
             });
             if (!res.ok) {
                 const j = await res.json().catch(() => ({}));
-                console.warn('[AmarWave] publish failed', res.status, j);
+                console.warn(`[AmarWave] ${what} failed`, res.status, j);
                 return false;
             }
             return true;
         }
         catch (e) {
-            console.warn('[AmarWave] publish error:', e.message);
+            console.warn(`[AmarWave] ${what} error:`, e.message);
             return false;
         }
     }
@@ -838,7 +950,7 @@ class AmarWave extends EventEmitter {
         this._ws.onopen = () => this._onOpen();
         this._ws.onmessage = (e) => this._onRawMessage(e);
         this._ws.onerror = () => this._onError(new Error('WebSocket error'));
-        this._ws.onclose = () => this._onClose();
+        this._ws.onclose = (e) => this._onClose(e === null || e === void 0 ? void 0 : e.code);
     }
     _onOpen() {
         this._resetActivity();
@@ -860,8 +972,14 @@ class AmarWave extends EventEmitter {
         }
         this._handleMessage(msg);
     }
+    /** The channel of a message, also the one with the events for the user. */
+    _channelOf(msg) {
+        var _a, _b, _c;
+        const name = (_a = msg.channel) !== null && _a !== void 0 ? _a : '';
+        return (_b = this._channels[name]) !== null && _b !== void 0 ? _b : (((_c = this.user._channel) === null || _c === void 0 ? void 0 : _c.name) === name ? this.user._channel : undefined);
+    }
     _handleMessage(msg) {
-        var _a, _b, _c, _d;
+        var _a, _b, _c, _d, _e;
         switch (msg.event) {
             case 'amarwave:connection_established': {
                 const d = msg.data;
@@ -873,22 +991,40 @@ class AmarWave extends EventEmitter {
                     ch.subscribed = false;
                     void this._doSubscribe(ch);
                 });
+                if (this._signin)
+                    void this._doSignin();
                 break;
             }
             case 'amarwave:error': {
                 const errData = msg.data;
                 const errMsg = typeof errData === 'object' ? errData.message : errData;
+                if (errMsg === null || errMsg === void 0 ? void 0 : errMsg.startsWith('user sign-in'))
+                    this.user._failed(errMsg);
                 this._onError(new Error(errMsg !== null && errMsg !== void 0 ? errMsg : 'Server error'));
                 break;
             }
+            case 'amarwave:signin_success': {
+                const user = JSON.parse(msg.data.user_data);
+                void this._doSubscribe(this.user._signedIn(user, this));
+                break;
+            }
+            case 'amarwave:cache_miss':
+                (_a = this._channelOf(msg)) === null || _a === void 0 ? void 0 : _a._fireEvent('cache_miss');
+                break;
+            case 'amarwave:disconnected':
+                // The server closed the connections of this user: do not come back.
+                if (((_b = msg.data) === null || _b === void 0 ? void 0 : _b.code) === USER_DISCONNECTED)
+                    this._intentional = true;
+                this._emit(msg.event, { channel: msg.channel, data: msg.data });
+                break;
             case 'amarwave:pong':
                 this._clearPongTimer();
                 break;
             case 'amarwave_internal:subscription_succeeded': {
-                const ch = this._channels[(_a = msg.channel) !== null && _a !== void 0 ? _a : ''];
+                const ch = this._channelOf(msg);
                 if (ch) {
                     ch.subscribed = true;
-                    (_b = ch._lastEventId) !== null && _b !== void 0 ? _b : (ch._lastEventId = msg.id);
+                    (_c = ch._lastEventId) !== null && _c !== void 0 ? _c : (ch._lastEventId = msg.id);
                     ch._setMembers(msg.data);
                     ch._fireEvent('subscribed', msg.data);
                     ch._fireEvent('amarwave_internal:subscription_succeeded', msg.data);
@@ -897,24 +1033,26 @@ class AmarWave extends EventEmitter {
                 break;
             }
             case 'amarwave_internal:subscription_error': {
-                const ch = this._channels[(_c = msg.channel) !== null && _c !== void 0 ? _c : ''];
+                const ch = this._channels[(_d = msg.channel) !== null && _d !== void 0 ? _d : ''];
                 if (ch)
                     ch._fireEvent('error', msg.data);
                 break;
             }
             case 'amarwave_internal:member_added':
             case 'amarwave_internal:member_removed': {
-                const ch = this._channels[(_d = msg.channel) !== null && _d !== void 0 ? _d : ''];
+                const ch = this._channels[(_e = msg.channel) !== null && _e !== void 0 ? _e : ''];
                 if (ch)
                     ch._memberEvent(msg.event.endsWith('added'), msg.data);
                 break;
             }
             default:
-                if (msg.channel && this._channels[msg.channel]) {
-                    const ch = this._channels[msg.channel];
-                    if (msg.id)
-                        ch._lastEventId = msg.id;
-                    ch._fireEvent(msg.event, msg.data);
+                {
+                    const ch = this._channelOf(msg);
+                    if (ch) {
+                        if (msg.id)
+                            ch._lastEventId = msg.id;
+                        ch._fireEvent(msg.event, msg.data);
+                    }
                 }
                 // Bubble to instance listeners
                 this._emit(msg.event, { channel: msg.channel, data: msg.data });
@@ -925,9 +1063,12 @@ class AmarWave extends EventEmitter {
         this.connection._fireError(err);
         this.connection._fireState(this.state);
     }
-    _onClose() {
+    _onClose(code) {
         this._clearTimers();
         this.socketId = null;
+        this.user._left();
+        if (code === USER_DISCONNECTED)
+            this._intentional = true;
         Object.values(this._channels).forEach(ch => { ch.subscribed = false; });
         if (this._intentional) {
             this._setState('disconnected');
@@ -942,6 +1083,20 @@ class AmarWave extends EventEmitter {
         const delay = Math.min(this._cfg.reconnectDelay * Math.pow(2, this._retries), this._cfg.maxReconnectDelay);
         this._retries++;
         this._reTimer = setTimeout(() => this._openSocket(), delay);
+    }
+    // ─── User sign-in ─────────────────────────────────────────────────────────
+    async _doSignin() {
+        const socketId = this.socketId;
+        try {
+            const signed = await this._askServer(this._cfg.userAuthEndpoint, { socket_id: socketId });
+            if (socketId !== this.socketId)
+                return; // connected again meanwhile
+            this._rawSend({ event: 'amarwave:signin', data: { auth: signed['auth'], user_data: signed['user_data'] } });
+        }
+        catch (e) {
+            if (socketId === this.socketId)
+                this.user._failed(e.message);
+        }
     }
     // ─── Channel subscribe ────────────────────────────────────────────────────
     async _doSubscribe(ch) {
@@ -983,20 +1138,22 @@ class AmarWave extends EventEmitter {
         this._rawSend(payload);
     }
     async _serverAuth(ch, payload) {
+        Object.assign(payload.data, await this._askServer(this._cfg.authEndpoint, {
+            socket_id: this.socketId,
+            channel_name: ch.name,
+        }));
+    }
+    /** Asks the website's own server for a signature. */
+    async _askServer(url, body) {
         var _a, _b;
-        const headers = Object.assign({ 'Content-Type': 'application/json' }, ((_b = (_a = this._cfg.auth) === null || _a === void 0 ? void 0 : _a.headers) !== null && _b !== void 0 ? _b : {}));
-        const res = await fetch(this._cfg.authEndpoint, {
+        const res = await fetch(url, {
             method: 'POST',
-            headers,
-            body: JSON.stringify({
-                socket_id: this.socketId,
-                channel_name: ch.name,
-            }),
+            headers: Object.assign({ 'Content-Type': 'application/json' }, ((_b = (_a = this._cfg.auth) === null || _a === void 0 ? void 0 : _a.headers) !== null && _b !== void 0 ? _b : {})),
+            body: JSON.stringify(body),
         });
         if (!res.ok)
             throw new Error(`Auth failed: ${res.status}`);
-        const json = await res.json();
-        Object.assign(payload.data, json);
+        return await res.json();
     }
     // ─── Utilities ────────────────────────────────────────────────────────────
     _rawSend(payload) {
@@ -1046,5 +1203,5 @@ class AmarWave extends EventEmitter {
     }
 }
 
-export { AmarWave, Beams, BeamsError, CLUSTERS, Channel, Connection, EventEmitter, AmarWave as default };
+export { AmarWave, Beams, BeamsError, CLUSTERS, Channel, Connection, EventEmitter, User, AmarWave as default };
 //# sourceMappingURL=amarwave.esm.js.map

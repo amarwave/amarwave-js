@@ -66,7 +66,12 @@ interface AmarWaveConfig {
      */
     authEndpoint?: string;
     /**
-     * Extra options (e.g. custom headers) sent to `authEndpoint`.
+     * Server endpoint that confirms the user for `signin()`.
+     * @default "/broadcasting/user-auth"
+     */
+    userAuthEndpoint?: string;
+    /**
+     * Extra options (e.g. custom headers) sent to `authEndpoint` and `userAuthEndpoint`.
      * @default {}
      */
     auth?: AuthOptions;
@@ -119,6 +124,16 @@ interface ResolvedConfig extends Required<AmarWaveConfig> {
     apiPath: string;
     wsPath: string;
 }
+/** A user, as your server signs them. Everything but `id` is up to you. */
+interface UserData {
+    id: string | number;
+    [key: string]: unknown;
+}
+/** What `userAuthEndpoint` answers. */
+interface UserAuth {
+    auth: string;
+    user_data: string;
+}
 /** Events emitted on the AmarWave instance (connection-level). */
 interface AmarWaveEventMap {
     connecting: undefined;
@@ -135,6 +150,8 @@ interface ChannelEventMap {
     member_added: Member;
     /** Somebody left a presence channel. */
     member_removed: Member;
+    /** A `cache-` channel has no last event for you. */
+    cache_miss: undefined;
     /** Fired when subscription fails (server rejected). */
     error: string | Error;
     /** Fired on reconnect re-subscription confirmation. */
@@ -307,6 +324,32 @@ declare class Connection extends EventEmitter {
     _fireError(err: Error): void;
 }
 
+/**
+ * The signed-in user, as `aw.user`. Bind the events here that your server sends
+ * with `sendToUser()`.
+ *
+ * - `signed_in`: the server confirmed the user, events can arrive now.
+ * - `error`: the sign-in failed.
+ *
+ * @example
+ * aw.user.bind('new-order', order => console.log(order));
+ * aw.signin();
+ */
+declare class User extends EventEmitter {
+    /** ID of the signed-in user. `null` before the sign-in and when disconnected. */
+    id: string | null;
+    /** Everything your server signed about the user. */
+    data: Record<string, unknown> | null;
+    /** @internal Kept over a reconnect, so that missed events arrive. */
+    _channel: Channel | null;
+    /** @internal */
+    _signedIn(data: Record<string, unknown>, client: ConstructorParameters<typeof Channel>[1]): Channel;
+    /** @internal */
+    _left(): void;
+    /** @internal */
+    _failed(message: string): void;
+}
+
 /** Sends a request to /api/v1/beams/browser. @internal */
 type BeamsRequest = (path: string, body: Record<string, unknown>) => Promise<Response>;
 /** An error from Beams. `status` is the HTTP status, or 0 when there was no answer. */
@@ -387,6 +430,8 @@ declare class AmarWave extends EventEmitter {
     state: ConnectionState;
     /** Pusher-compatible connection proxy. Exposes `.state` and `.socket_id`. */
     readonly connection: Connection;
+    /** The signed-in user. See `signin()`. */
+    readonly user: User;
     private _cfg;
     private _apiTLS;
     private _ws;
@@ -397,6 +442,7 @@ declare class AmarWave extends EventEmitter {
     private _pongTimer;
     private _reTimer;
     private _beams;
+    private _signin;
     constructor(config: AmarWaveConfig);
     /**
      * Open the WebSocket. No-op if already connected/connecting.
@@ -434,6 +480,40 @@ declare class AmarWave extends EventEmitter {
      */
     publish<T = unknown>(channelName: string, event: string, data: T): Promise<boolean>;
     /**
+     * Say which user is on this connection. Your server at `userAuthEndpoint`
+     * confirms it, with `authenticateUser()`. After a reconnect it is done again.
+     * Auto-connects if needed.
+     *
+     * @example
+     * aw.user.bind('new-order', order => console.log(order));
+     * aw.signin();
+     */
+    signin(): this;
+    /**
+     * Send an event to every device on which a user is signed in. For your server:
+     * needs the App Secret.
+     *
+     * @example
+     * await aw.sendToUser('user-12', 'new-order', { id: 5 });
+     */
+    sendToUser<T = unknown>(userId: string, event: string, data: T): Promise<boolean>;
+    /**
+     * Close every connection on which a user is signed in. For your server: needs
+     * the App Secret. The user can connect again, unless your `userAuthEndpoint`
+     * refuses them.
+     */
+    disconnectUser(userId: string): Promise<boolean>;
+    /**
+     * The answer of your `userAuthEndpoint`. For your server: needs the App Secret.
+     * Take the user from your own login, never from the request.
+     *
+     * @example
+     * app.post('/broadcasting/user-auth', async (req, res) => {
+     *   res.json(await aw.authenticateUser(req.body.socket_id, { id: req.user.id }));
+     * });
+     */
+    authenticateUser(socketId: string, user: UserData): Promise<UserAuth>;
+    /**
      * Push notifications in the browser. Needs a key with Beams turned on, and
      * `amarwave-sw.js` on your website. Does not open a WebSocket.
      *
@@ -449,17 +529,23 @@ declare class AmarWave extends EventEmitter {
     private _apiOrigin;
     /** @internal Called by Channel.publish() and aw.publish(). */
     _httpPublish(channelName: string, event: string, data: unknown): Promise<boolean>;
+    private _httpPost;
     /** @internal Called by Channel.sendClientEvent(). */
     _sendClientEvent(channel: string, event: string, data: unknown): boolean;
     private _buildWsURL;
     private _openSocket;
     private _onOpen;
     private _onRawMessage;
+    /** The channel of a message, also the one with the events for the user. */
+    private _channelOf;
     private _handleMessage;
     private _onError;
     private _onClose;
+    private _doSignin;
     private _doSubscribe;
     private _serverAuth;
+    /** Asks the website's own server for a signature. */
+    private _askServer;
     private _rawSend;
     private _setState;
     private _resetActivity;
@@ -479,5 +565,5 @@ interface ClusterEntry {
  */
 declare const CLUSTERS: Partial<Record<ClusterName, ClusterEntry>>;
 
-export { AmarWave, Beams, BeamsError, CLUSTERS, Channel, Connection, EventEmitter, AmarWave as default };
-export type { AmarWaveConfig, AmarWaveEventMap, AuthOptions, BeamsConfig, BeamsState, ChannelEventMap, ClusterName, ConnectionState, EventListener, GlobalEventListener, Member, ResolvedConfig, Transport };
+export { AmarWave, Beams, BeamsError, CLUSTERS, Channel, Connection, EventEmitter, User, AmarWave as default };
+export type { AmarWaveConfig, AmarWaveEventMap, AuthOptions, BeamsConfig, BeamsState, ChannelEventMap, ClusterName, ConnectionState, EventListener, GlobalEventListener, Member, ResolvedConfig, Transport, UserAuth, UserData };

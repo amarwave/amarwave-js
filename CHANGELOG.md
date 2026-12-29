@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.0
+
+- New: `aw.signin()` says which user is on the connection, and `aw.user` gets the events your server sends to this user.
+- New: when your server disconnects the user, the client stays away until `connect()`.
+- New: cache channels tell `cache_miss` when there is no last event.
+- New on your server: `sendToUser()`, `disconnectUser()` and `authenticateUser()`.
+
 ## 2.2.1
 
 - Fix: TLS (`wss://` and `https://`) is now on by default. Before, a client without `forceTLS: true` tried plain `ws://` and could not connect to amarwave.com.

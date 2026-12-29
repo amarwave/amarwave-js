@@ -14,6 +14,7 @@
 export { AmarWave }      from './AmarWave';
 export { Channel }       from './Channel';
 export { Connection }    from './Connection';
+export { User }          from './User';
 export { EventEmitter }  from './EventEmitter';
 export { CLUSTERS }      from './clusters';
 export { Beams, BeamsError } from './Beams';
@@ -32,6 +33,8 @@ export type {
   EventListener,
   GlobalEventListener,
   Member,
+  UserAuth,
+  UserData,
 } from './types';
 
 // Default export = AmarWave class (for UMD / script tag usage)

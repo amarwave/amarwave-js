@@ -1,8 +1,9 @@
 import { EventEmitter } from './EventEmitter';
 import { Channel } from './Channel';
 import { Connection } from './Connection';
+import { User } from './User';
 import { Beams } from './Beams';
-import type { AmarWaveConfig, BeamsConfig, ConnectionState, EventListener } from './types';
+import type { AmarWaveConfig, BeamsConfig, ConnectionState, EventListener, UserAuth, UserData } from './types';
 /**
  * AmarWave real-time WebSocket client.
  *
@@ -19,6 +20,8 @@ export declare class AmarWave extends EventEmitter {
     state: ConnectionState;
     /** Pusher-compatible connection proxy. Exposes `.state` and `.socket_id`. */
     readonly connection: Connection;
+    /** The signed-in user. See `signin()`. */
+    readonly user: User;
     private _cfg;
     private _apiTLS;
     private _ws;
@@ -29,6 +32,7 @@ export declare class AmarWave extends EventEmitter {
     private _pongTimer;
     private _reTimer;
     private _beams;
+    private _signin;
     constructor(config: AmarWaveConfig);
     /**
      * Open the WebSocket. No-op if already connected/connecting.
@@ -66,6 +70,40 @@ export declare class AmarWave extends EventEmitter {
      */
     publish<T = unknown>(channelName: string, event: string, data: T): Promise<boolean>;
     /**
+     * Say which user is on this connection. Your server at `userAuthEndpoint`
+     * confirms it, with `authenticateUser()`. After a reconnect it is done again.
+     * Auto-connects if needed.
+     *
+     * @example
+     * aw.user.bind('new-order', order => console.log(order));
+     * aw.signin();
+     */
+    signin(): this;
+    /**
+     * Send an event to every device on which a user is signed in. For your server:
+     * needs the App Secret.
+     *
+     * @example
+     * await aw.sendToUser('user-12', 'new-order', { id: 5 });
+     */
+    sendToUser<T = unknown>(userId: string, event: string, data: T): Promise<boolean>;
+    /**
+     * Close every connection on which a user is signed in. For your server: needs
+     * the App Secret. The user can connect again, unless your `userAuthEndpoint`
+     * refuses them.
+     */
+    disconnectUser(userId: string): Promise<boolean>;
+    /**
+     * The answer of your `userAuthEndpoint`. For your server: needs the App Secret.
+     * Take the user from your own login, never from the request.
+     *
+     * @example
+     * app.post('/broadcasting/user-auth', async (req, res) => {
+     *   res.json(await aw.authenticateUser(req.body.socket_id, { id: req.user.id }));
+     * });
+     */
+    authenticateUser(socketId: string, user: UserData): Promise<UserAuth>;
+    /**
      * Push notifications in the browser. Needs a key with Beams turned on, and
      * `amarwave-sw.js` on your website. Does not open a WebSocket.
      *
@@ -81,17 +119,23 @@ export declare class AmarWave extends EventEmitter {
     private _apiOrigin;
     /** @internal Called by Channel.publish() and aw.publish(). */
     _httpPublish(channelName: string, event: string, data: unknown): Promise<boolean>;
+    private _httpPost;
     /** @internal Called by Channel.sendClientEvent(). */
     _sendClientEvent(channel: string, event: string, data: unknown): boolean;
     private _buildWsURL;
     private _openSocket;
     private _onOpen;
     private _onRawMessage;
+    /** The channel of a message, also the one with the events for the user. */
+    private _channelOf;
     private _handleMessage;
     private _onError;
     private _onClose;
+    private _doSignin;
     private _doSubscribe;
     private _serverAuth;
+    /** Asks the website's own server for a signature. */
+    private _askServer;
     private _rawSend;
     private _setState;
     private _resetActivity;

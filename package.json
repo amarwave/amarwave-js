@@ -1,6 +1,6 @@
 {
   "name": "amarwave-js",
-  "version": "2.2.1",
+  "version": "2.3.0",
   "description": "Real-time WebSocket client for AmarWave — subscribe to channels, bind events, publish messages.",
   "author": "AmarWave <mehedinaeem66@email.com>",
   "main": "dist/amarwave.cjs",
@@ -31,7 +31,7 @@
     "build:sw": "node -e \"fs.copyFileSync('src/amarwave-sw.js', 'dist/amarwave-sw.js')\"",
     "dev": "tsc --watch",
     "lint": "tsc --noEmit",
-    "test": "node --test test/sdk.test.mjs test/beams.test.mjs test/tls.test.mjs"
+    "test": "node --test test/sdk.test.mjs test/beams.test.mjs test/tls.test.mjs test/user.test.mjs"
   },
   "optionalDependencies": {
     "ws": "^8.18.0"
