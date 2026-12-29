@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.0
+
+- New: `amarwave-sw.js` tells AmarWave that a notification arrived and was opened. You see the numbers in the dashboard. **Replace the copy of this file on your website** to get them; the old file keeps working.
+
 ## 2.3.0
 
 - New: `aw.signin()` says which user is on the connection, and `aw.user` gets the events your server sends to this user.

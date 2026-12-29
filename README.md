@@ -591,6 +591,8 @@ await beams.setUser('user-123');   // confirmed by your server at /beams/auth
 
 How to send, and how your server confirms a user: [Push Notifications guide](https://amarwave.com/docs/beams-guide).
 
+The dashboard shows how many notifications arrived and were opened. `amarwave-sw.js` reports this since version 2.4.0, so copy the file again after an update.
+
 ---
 
 ## Configuration

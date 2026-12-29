@@ -145,10 +145,16 @@ test('refused permission and missing support are clear errors', async () => {
 });
 
 test('amarwave-sw.js shows the notification and opens its link', async () => {
-  const handlers = {}, shown = [], opened = [];
+  const handlers = {}, shown = [], opened = [], reports = [];
+  let online = true;
   let tabs = [];
   vm.runInNewContext(readFileSync(new URL('../dist/amarwave-sw.js', import.meta.url), 'utf8'), {
     URL,
+    fetch: async (url, init) => {
+      if (!online) throw new TypeError('Failed to fetch');
+      assert.equal(init.mode, 'no-cors');
+      reports.push([url, JSON.parse(init.body)]);
+    },
     self: {
       addEventListener: (name, fn) => { handlers[name] = fn; },
       location: { origin: 'https://shop.example' },
@@ -157,9 +163,9 @@ test('amarwave-sw.js shows the notification and opens its link', async () => {
     },
   });
   const fire = async (name, event) => {
-    let done;
-    handlers[name]({ ...event, waitUntil: (p) => { done = p; } });
-    await done;
+    const work = [];
+    handlers[name]({ ...event, waitUntil: (p) => work.push(p) });
+    await Promise.all(work);
   };
   await fire('push', { data: { json: () => ({ id: '7', title: 'Hi', body: 'b', url: '/inbox' }) } });
   assert.equal(JSON.stringify(shown[0]), JSON.stringify({ title: 'Hi', body: 'b', tag: 'amarwave-7', data: { url: '/inbox' } }));
@@ -174,4 +180,15 @@ test('amarwave-sw.js shows the notification and opens its link', async () => {
   await fire('notificationclick', { notification });
   assert.equal(focused, 1);
   assert.equal(opened.length, 1);
+  assert.deepEqual(reports, []); // these messages had no code
+
+  const url = 'https://amarwave.com/api/v1/beams/browser/reports';
+  await fire('push', { data: { json: () => ({ id: '8', title: 'Hi', report: 'code', report_url: url }) } });
+  assert.deepEqual(reports.splice(0), [[url, { report: 'code', event: 'delivered' }]]);
+  await fire('notificationclick', { notification: { data: shown[2].data, close: () => {} } });
+  assert.deepEqual(reports.splice(0), [[url, { report: 'code', event: 'opened' }]]);
+  assert.equal(opened.length, 2);
+  online = false;
+  await fire('push', { data: { json: () => ({ id: '9', title: 'Hi', report: 'code', report_url: url }) } });
+  assert.equal(shown.length, 4);
 });
