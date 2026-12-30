@@ -126,6 +126,11 @@ class Channel extends EventEmitter {
         this.members = {};
         /** You on a `presence-` channel, as your server signed it. */
         this.me = null;
+        /**
+         * How many connections are on this channel now. `null` until the server tells
+         * it, which needs "Live subscriber count" in the settings of your app.
+         */
+        this.subscriptionCount = null;
         /** @internal Publishes queued before subscription was confirmed. */
         this._queue = [];
         this.name = name;
@@ -273,6 +278,31 @@ class Connection extends EventEmitter {
 /** Start of the channel that carries the events for one user. */
 const USER_CHANNEL = '#server-to-user-';
 /**
+ * The users that the signed-in user may watch, as `aw.user.watchlist`. Your
+ * server gives their IDs in `watchlist` when it confirms the user.
+ *
+ * - `online`: these users came online. Also sent after the sign-in, for those who are.
+ * - `offline`: these users went offline, or were not online at the sign-in.
+ *
+ * @example
+ * aw.user.watchlist.bind<string[]>('online', ids => console.log(ids));
+ */
+class Watchlist extends EventEmitter {
+    constructor() {
+        super(...arguments);
+        /** IDs of the watched users that are online now. Empty when disconnected. */
+        this.online = [];
+    }
+    /** @internal */
+    _changed(events) {
+        for (const { name, user_ids: ids } of events) {
+            const others = this.online.filter((id) => !ids.includes(id));
+            this.online = name === 'online' ? [...others, ...ids] : others;
+            this._emit(name, ids);
+        }
+    }
+}
+/**
  * The signed-in user, as `aw.user`. Bind the events here that your server sends
  * with `sendToUser()`.
  *
@@ -286,6 +316,8 @@ const USER_CHANNEL = '#server-to-user-';
 class User extends EventEmitter {
     constructor() {
         super(...arguments);
+        /** Who is online of the users your server put into the `watchlist`. */
+        this.watchlist = new Watchlist();
         /** ID of the signed-in user. `null` before the sign-in and when disconnected. */
         this.id = null;
         /** Everything your server signed about the user. */
@@ -313,6 +345,7 @@ class User extends EventEmitter {
     _left() {
         this.id = null;
         this.data = null;
+        this.watchlist.online = [];
         if (this._channel)
             this._channel.subscribed = false;
     }
@@ -1035,6 +1068,17 @@ class AmarWave extends EventEmitter {
                 void this._doSubscribe(this.user._signedIn(user, this));
                 break;
             }
+            case 'amarwave_internal:watchlist_events':
+                this.user.watchlist._changed(msg.data.events);
+                break;
+            case 'amarwave_internal:subscription_count': {
+                const ch = this._channelOf(msg);
+                if (ch) {
+                    ch.subscriptionCount = msg.data.subscription_count;
+                    ch._fireEvent('subscription_count', ch.subscriptionCount);
+                }
+                break;
+            }
             case 'amarwave:cache_miss':
                 (_a = this._channelOf(msg)) === null || _a === void 0 ? void 0 : _a._fireEvent('cache_miss');
                 break;
@@ -1096,7 +1140,7 @@ class AmarWave extends EventEmitter {
         this.user._left();
         if (code === USER_DISCONNECTED)
             this._intentional = true;
-        Object.values(this._channels).forEach(ch => { ch.subscribed = false; });
+        Object.values(this._channels).forEach(ch => { ch.subscribed = false; ch.subscriptionCount = null; });
         if (this._intentional) {
             this._setState('disconnected');
             return;
@@ -1238,5 +1282,6 @@ exports.Channel = Channel;
 exports.Connection = Connection;
 exports.EventEmitter = EventEmitter;
 exports.User = User;
+exports.Watchlist = Watchlist;
 exports.default = AmarWave;
 //# sourceMappingURL=amarwave.cjs.map

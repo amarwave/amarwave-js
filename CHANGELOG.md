@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.5.0
+
+- New: `subscriptionCount` and the event `subscription_count` on a channel, the live number of subscribers. Turn it on in the settings of your app.
+- New: `aw.user.watchlist` tells which users are online, with the events `online` and `offline`. Your server says whom a user may watch.
+
 ## 2.4.0
 
 - New: `amarwave-sw.js` tells AmarWave that a notification arrived and was opened. You see the numbers in the dashboard. **Replace the copy of this file on your website** to get them; the old file keeps working.

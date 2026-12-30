@@ -33,6 +33,12 @@ export class Channel extends EventEmitter {
   /** You on a `presence-` channel, as your server signed it. */
   me: Member | null = null;
 
+  /**
+   * How many connections are on this channel now. `null` until the server tells
+   * it, which needs "Live subscriber count" in the settings of your app.
+   */
+  subscriptionCount: number | null = null;
+
   /** @internal The last event received, or where the subscription started. */
   _lastEventId?: string;
 

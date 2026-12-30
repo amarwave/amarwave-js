@@ -1,6 +1,6 @@
 {
   "name": "amarwave-js",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "description": "Real-time WebSocket client for AmarWave — subscribe to channels, bind events, publish messages.",
   "author": "AmarWave <mehedinaeem66@email.com>",
   "main": "dist/amarwave.cjs",

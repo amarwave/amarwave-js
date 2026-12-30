@@ -22,6 +22,11 @@ export declare class Channel extends EventEmitter {
     members: Record<string, unknown>;
     /** You on a `presence-` channel, as your server signed it. */
     me: Member | null;
+    /**
+     * How many connections are on this channel now. `null` until the server tells
+     * it, which needs "Live subscriber count" in the settings of your app.
+     */
+    subscriptionCount: number | null;
     /** @internal The last event received, or where the subscription started. */
     _lastEventId?: string;
     /** @internal Back-reference to the parent AmarWave client. */

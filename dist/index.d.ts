@@ -152,6 +152,8 @@ interface ChannelEventMap {
     member_removed: Member;
     /** A `cache-` channel has no last event for you. */
     cache_miss: undefined;
+    /** How many connections are on the channel now. */
+    subscription_count: number;
     /** Fired when subscription fails (server rejected). */
     error: string | Error;
     /** Fired on reconnect re-subscription confirmation. */
@@ -236,6 +238,11 @@ declare class Channel extends EventEmitter {
     members: Record<string, unknown>;
     /** You on a `presence-` channel, as your server signed it. */
     me: Member | null;
+    /**
+     * How many connections are on this channel now. `null` until the server tells
+     * it, which needs "Live subscriber count" in the settings of your app.
+     */
+    subscriptionCount: number | null;
     /** @internal The last event received, or where the subscription started. */
     _lastEventId?: string;
     /** @internal Back-reference to the parent AmarWave client. */
@@ -325,6 +332,25 @@ declare class Connection extends EventEmitter {
 }
 
 /**
+ * The users that the signed-in user may watch, as `aw.user.watchlist`. Your
+ * server gives their IDs in `watchlist` when it confirms the user.
+ *
+ * - `online`: these users came online. Also sent after the sign-in, for those who are.
+ * - `offline`: these users went offline, or were not online at the sign-in.
+ *
+ * @example
+ * aw.user.watchlist.bind<string[]>('online', ids => console.log(ids));
+ */
+declare class Watchlist extends EventEmitter {
+    /** IDs of the watched users that are online now. Empty when disconnected. */
+    online: string[];
+    /** @internal */
+    _changed(events: {
+        name: string;
+        user_ids: string[];
+    }[]): void;
+}
+/**
  * The signed-in user, as `aw.user`. Bind the events here that your server sends
  * with `sendToUser()`.
  *
@@ -336,6 +362,8 @@ declare class Connection extends EventEmitter {
  * aw.signin();
  */
 declare class User extends EventEmitter {
+    /** Who is online of the users your server put into the `watchlist`. */
+    readonly watchlist: Watchlist;
     /** ID of the signed-in user. `null` before the sign-in and when disconnected. */
     id: string | null;
     /** Everything your server signed about the user. */
@@ -565,5 +593,5 @@ interface ClusterEntry {
  */
 declare const CLUSTERS: Partial<Record<ClusterName, ClusterEntry>>;
 
-export { AmarWave, Beams, BeamsError, CLUSTERS, Channel, Connection, EventEmitter, User, AmarWave as default };
+export { AmarWave, Beams, BeamsError, CLUSTERS, Channel, Connection, EventEmitter, User, Watchlist, AmarWave as default };
 export type { AmarWaveConfig, AmarWaveEventMap, AuthOptions, BeamsConfig, BeamsState, ChannelEventMap, ClusterName, ConnectionState, EventListener, GlobalEventListener, Member, ResolvedConfig, Transport, UserAuth, UserData };

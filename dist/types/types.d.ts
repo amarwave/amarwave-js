@@ -152,6 +152,8 @@ export interface ChannelEventMap {
     member_removed: Member;
     /** A `cache-` channel has no last event for you. */
     cache_miss: undefined;
+    /** How many connections are on the channel now. */
+    subscription_count: number;
     /** Fired when subscription fails (server rejected). */
     error: string | Error;
     /** Fired on reconnect re-subscription confirmation. */

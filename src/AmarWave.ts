@@ -430,6 +430,19 @@ export class AmarWave extends EventEmitter {
         break;
       }
 
+      case 'amarwave_internal:watchlist_events':
+        this.user.watchlist._changed((msg.data as { events: { name: string; user_ids: string[] }[] }).events);
+        break;
+
+      case 'amarwave_internal:subscription_count': {
+        const ch = this._channelOf(msg);
+        if (ch) {
+          ch.subscriptionCount = (msg.data as { subscription_count: number }).subscription_count;
+          ch._fireEvent('subscription_count', ch.subscriptionCount);
+        }
+        break;
+      }
+
       case 'amarwave:cache_miss':
         this._channelOf(msg)?._fireEvent('cache_miss');
         break;
@@ -494,7 +507,7 @@ export class AmarWave extends EventEmitter {
     this.socketId = null;
     this.user._left();
     if (code === USER_DISCONNECTED) this._intentional = true;
-    Object.values(this._channels).forEach(ch => { ch.subscribed = false; });
+    Object.values(this._channels).forEach(ch => { ch.subscribed = false; ch.subscriptionCount = null; });
 
     if (this._intentional) {
       this._setState('disconnected');

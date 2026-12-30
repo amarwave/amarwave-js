@@ -96,6 +96,37 @@ test('server methods', async (t) => {
   ]);
 });
 
+test('live subscriber count and who is online', { timeout: 10000 }, async (t) => {
+  const server = await start(t, (msg, send) => {
+    if (msg.event === 'amarwave:signin') {
+      send('amarwave:signin_success', { user_data: msg.data.user_data });
+      send('amarwave_internal:watchlist_events', { events: [{ name: 'online', user_ids: ['1', '2'] }, { name: 'offline', user_ids: ['3'] }] });
+      send('amarwave_internal:watchlist_events', { events: [{ name: 'offline', user_ids: ['1'] }] });
+      send('amarwave_internal:watchlist_events', { events: [{ name: 'online', user_ids: ['2'] }] });
+    }
+    if (msg.event !== 'amarwave:subscribe') return;
+    const channel = msg.data.channel;
+    send('amarwave_internal:subscription_succeeded', {}, { channel });
+    send('amarwave_internal:subscription_count', { subscription_count: 125 }, { channel });
+  });
+  const aw = local(server.port, { userAuthEndpoint: `http://127.0.0.1:${server.port}/user-auth` });
+  const news = aw.subscribe('news');
+  assert.equal(news.subscriptionCount, null);
+  assert.equal(await news.once('subscription_count'), 125);
+  assert.equal(news.subscriptionCount, 125);
+
+  const seen = [];
+  aw.user.watchlist.bind_global((event, ids) => seen.push([event, ids]));
+  aw.signin();
+  while (seen.length < 4) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(seen, [['online', ['1', '2']], ['offline', ['3']], ['offline', ['1']], ['online', ['2']]]);
+  assert.deepEqual(aw.user.watchlist.online, ['2']);
+  aw.disconnect();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(aw.user.watchlist.online, []);
+  assert.equal(news.subscriptionCount, null);
+});
+
 test('cache channel', { timeout: 10000 }, async (t) => {
   const server = await start(t, (msg, send) => {
     if (msg.event !== 'amarwave:subscribe') return;
