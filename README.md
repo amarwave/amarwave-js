@@ -472,6 +472,16 @@ console.log(aw.connection.socket_id);  // string | null
 
 ---
 
+## Bad network
+
+After a lost connection the package connects again by itself and never gives up. The wait grows from 1 to 30 seconds and is partly random. Then it subscribes again, signs the user in again and gets the events it missed. A dead connection is noticed after about 40 seconds.
+
+It comes back at once when the internet returns and when the page is shown again. `aw.checkConnection()` does the same by hand.
+
+A channel or `aw.user` gets `error` when your auth endpoint cannot be reached; the package asks again. Only a refusal, such as 403, is final.
+
+---
+
 ## Publishing Events
 
 **From the client:**
@@ -630,9 +640,12 @@ The dashboard shows how many notifications arrived and were opened. `amarwave-sw
 | `wsPath` | `string` | `"/ws"` | WebSocket upgrade path |
 | `authEndpoint` | `string` | `"/broadcasting/auth"` | Server URL for private/presence auth |
 | `auth.headers` | `object` | `{}` | Extra headers sent to auth endpoint |
-| `maxRetries` | `number` | `5` | Max reconnect attempts |
+| `maxRetries` | `number` | `0` | Max reconnect attempts. `0` never gives up |
 | `reconnectDelay` | `number` | `1000` | Base delay ms (exponential backoff) |
 | `maxReconnectDelay` | `number` | `30000` | Max delay ms |
+| `activityTimeout` | `number` | `25000` | Ping after this time without messages, ms |
+| `pongTimeout` | `number` | `15000` | Connect again if the ping gets no answer in this time, ms |
+| `connectTimeout` | `number` | `20000` | How long connecting, or one request to your auth endpoint, may take, ms |
 
 ---
 

@@ -87,22 +87,27 @@ export interface AmarWaveConfig {
      */
     maxReconnectDelay?: number;
     /**
-     * Maximum number of reconnect attempts before giving up.
-     * Set to `0` for infinite retries.
-     * @default 5
+     * Maximum number of reconnect attempts before giving up. `0` never gives up.
+     * @default 0
      */
     maxRetries?: number;
     /**
      * Inactivity timeout (ms). If no message is received, a ping is sent
      * to verify the connection is alive.
-     * @default 120000
+     * @default 25000
      */
     activityTimeout?: number;
     /**
      * How long (ms) to wait for a pong before closing and reconnecting.
-     * @default 30000
+     * @default 15000
      */
     pongTimeout?: number;
+    /**
+     * How long (ms) connecting may take before it is tried again. Also for one
+     * request to your auth endpoints.
+     * @default 20000
+     */
+    connectTimeout?: number;
     /**
      * Disable usage stat reporting to the server.
      * Ping frames still fire for keepalive, but include `{ stats: false }`.

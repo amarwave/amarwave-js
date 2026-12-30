@@ -680,7 +680,7 @@ const USER_DISCONNECTED = 4009;
 class AmarWave extends EventEmitter {
     // ─── Constructor ──────────────────────────────────────────────────────────
     constructor(config) {
-        var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q, _r, _s, _t, _u, _v, _w, _x, _y;
+        var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q, _r, _s, _t, _u, _v, _w, _x, _y, _z;
         super();
         // ── Public ────────────────────────────────────────────────────────────────
         /** Socket ID assigned by the server. `null` when disconnected. */
@@ -692,12 +692,16 @@ class AmarWave extends EventEmitter {
         this._ws = null;
         this._channels = {};
         this._retries = 0;
-        this._intentional = false;
+        /** `connect()` was called, and nobody disconnected since. */
+        this._wanted = false;
+        this._connTimer = null;
         this._actTimer = null;
         this._pongTimer = null;
         this._reTimer = null;
         this._beams = null;
         this._signin = false;
+        this._signingIn = null;
+        this._unlisten = null;
         const cluster = (_a = config.cluster) !== null && _a !== void 0 ? _a : 'default';
         const raw = {
             appKey: (_b = config.appKey) !== null && _b !== void 0 ? _b : '',
@@ -717,16 +721,17 @@ class AmarWave extends EventEmitter {
             auth: (_p = config.auth) !== null && _p !== void 0 ? _p : { headers: {} },
             reconnectDelay: (_q = config.reconnectDelay) !== null && _q !== void 0 ? _q : 1000,
             maxReconnectDelay: (_r = config.maxReconnectDelay) !== null && _r !== void 0 ? _r : 30000,
-            maxRetries: (_s = config.maxRetries) !== null && _s !== void 0 ? _s : 5,
-            activityTimeout: (_t = config.activityTimeout) !== null && _t !== void 0 ? _t : 120000,
-            pongTimeout: (_u = config.pongTimeout) !== null && _u !== void 0 ? _u : 30000,
-            disableStats: (_v = config.disableStats) !== null && _v !== void 0 ? _v : false,
-            enabledTransports: (_w = config.enabledTransports) !== null && _w !== void 0 ? _w : ['ws'],
+            maxRetries: (_s = config.maxRetries) !== null && _s !== void 0 ? _s : 0,
+            activityTimeout: (_t = config.activityTimeout) !== null && _t !== void 0 ? _t : 25000,
+            pongTimeout: (_u = config.pongTimeout) !== null && _u !== void 0 ? _u : 15000,
+            connectTimeout: (_v = config.connectTimeout) !== null && _v !== void 0 ? _v : 20000,
+            disableStats: (_w = config.disableStats) !== null && _w !== void 0 ? _w : false,
+            enabledTransports: (_x = config.enabledTransports) !== null && _x !== void 0 ? _x : ['ws'],
         };
         // Resolve cluster → fill wsHost/wsPort/wssPort/apiHost/apiPort
         // Only when the caller did NOT explicitly provide wsHost.
         if (!config.wsHost) {
-            const clusterKey = ((_x = raw.cluster) !== null && _x !== void 0 ? _x : 'default').toLowerCase();
+            const clusterKey = ((_y = raw.cluster) !== null && _y !== void 0 ? _y : 'default').toLowerCase();
             const clusterCfg = CLUSTERS[clusterKey];
             const useTLS = raw.forceTLS || raw.enabledTransports.includes('wss');
             if (clusterCfg) {
@@ -744,7 +749,7 @@ class AmarWave extends EventEmitter {
                             (clusterCfg.api.startsWith('https') ? 443 : 80);
                     }
                 }
-                catch ( /* leave defaults if URL parse fails */_z) { /* leave defaults if URL parse fails */ }
+                catch ( /* leave defaults if URL parse fails */_0) { /* leave defaults if URL parse fails */ }
             }
             else if (raw.cluster && raw.cluster !== 'default') {
                 // Raw hostname passed as cluster (e.g. 'amarwave.com', 'localhost')
@@ -760,7 +765,7 @@ class AmarWave extends EventEmitter {
         if (!raw.apiHost)
             raw.apiHost = raw.wsHost;
         this._cfg = raw;
-        this._apiTLS = (_y = config.forceTLS) !== null && _y !== void 0 ? _y : !isLocalServer(cluster, raw.apiHost);
+        this._apiTLS = (_z = config.forceTLS) !== null && _z !== void 0 ? _z : !isLocalServer(cluster, raw.apiHost);
         this.connection = new Connection(() => this.socketId);
     }
     // ─── Public API ───────────────────────────────────────────────────────────
@@ -773,7 +778,10 @@ class AmarWave extends EventEmitter {
             (this._ws.readyState === WebSocket.OPEN ||
                 this._ws.readyState === WebSocket.CONNECTING))
             return this;
-        this._intentional = false;
+        this._reset();
+        this._wanted = true;
+        this._retries = 0;
+        this._listen();
         this._openSocket();
         return this;
     }
@@ -783,10 +791,27 @@ class AmarWave extends EventEmitter {
      */
     disconnect() {
         var _a;
-        this._intentional = true;
-        this._clearTimers();
-        (_a = this._ws) === null || _a === void 0 ? void 0 : _a.close(1000, 'user');
-        this._setState('disconnected');
+        this._wanted = false;
+        (_a = this._unlisten) === null || _a === void 0 ? void 0 : _a.call(this);
+        this._drop('user');
+        return this;
+    }
+    /**
+     * See now whether the connection still works, and connect again if not. The
+     * package does this by itself when the internet returns and when the page is
+     * shown again.
+     */
+    checkConnection() {
+        if (!this._wanted)
+            return this;
+        if (!this._ws) {
+            this._clearTimers();
+            this._retries = 0;
+            this._openSocket();
+        }
+        else if (this.state === 'connected' && this._pongTimer === null) {
+            this._ping();
+        }
         return this;
     }
     /**
@@ -973,22 +998,45 @@ class AmarWave extends EventEmitter {
     }
     _openSocket() {
         this._setState('connecting');
+        if (!this._wanted)
+            return; // a listener called disconnect()
+        let ws;
         try {
-            this._ws = new WebSocket(this._buildWsURL());
+            ws = new WebSocket(this._buildWsURL());
         }
         catch (e) {
             this._onError(e);
             return;
         }
-        this._ws.onopen = () => this._onOpen();
-        this._ws.onmessage = (e) => this._onRawMessage(e);
-        this._ws.onerror = () => this._onError(new Error('WebSocket error'));
-        this._ws.onclose = (e) => this._onClose(e === null || e === void 0 ? void 0 : e.code);
+        this._ws = ws;
+        // A socket that was given up can still report something later.
+        ws.onopen = () => { if (ws === this._ws)
+            this._onOpen(); };
+        ws.onmessage = (e) => { if (ws === this._ws)
+            this._onRawMessage(e); };
+        ws.onerror = () => { if (ws === this._ws)
+            this._onError(new Error('WebSocket error')); };
+        ws.onclose = (e) => { if (ws === this._ws)
+            this._onClose(e === null || e === void 0 ? void 0 : e.code); };
+        this._connTimer = setTimeout(() => {
+            this._onError(new Error('Connecting took too long'));
+            this._drop();
+        }, this._cfg.connectTimeout);
+    }
+    /** Closes the socket without waiting for the answer, which a dead one never gives. */
+    _drop(reason) {
+        const ws = this._ws;
+        this._onClose();
+        if (reason)
+            ws === null || ws === void 0 ? void 0 : ws.close(1000, reason);
+        else
+            ws === null || ws === void 0 ? void 0 : ws.close();
     }
     _onOpen() {
         this._resetActivity();
     }
     _onRawMessage(raw) {
+        this._clearPongTimer(); // any message shows that the connection works
         this._resetActivity();
         let msg;
         try {
@@ -1018,6 +1066,7 @@ class AmarWave extends EventEmitter {
                 const d = msg.data;
                 this.socketId = d.socket_id;
                 this._retries = 0;
+                this._clearConnTimer();
                 this._setState('connected');
                 // Re-subscribe all channels (also handles reconnect)
                 Object.values(this._channels).forEach(ch => {
@@ -1058,11 +1107,10 @@ class AmarWave extends EventEmitter {
             case 'amarwave:disconnected':
                 // The server closed the connections of this user: do not come back.
                 if (((_b = msg.data) === null || _b === void 0 ? void 0 : _b.code) === USER_DISCONNECTED)
-                    this._intentional = true;
+                    this._wanted = false;
                 this._emit(msg.event, { channel: msg.channel, data: msg.data });
                 break;
             case 'amarwave:pong':
-                this._clearPongTimer();
                 break;
             case 'amarwave_internal:subscription_succeeded': {
                 const ch = this._channelOf(msg);
@@ -1108,39 +1156,63 @@ class AmarWave extends EventEmitter {
         this.connection._fireState(this.state);
     }
     _onClose(code) {
+        this._reset();
+        if (code === USER_DISCONNECTED)
+            this._wanted = false;
+        const max = this._cfg.maxRetries;
+        if (!this._wanted) ;
+        else if (max > 0 && this._retries >= max) {
+            console.warn('[AmarWave] Max reconnect attempts reached.');
+        }
+        else {
+            this._reTimer = setTimeout(() => this._openSocket(), this._delay(this._retries++));
+        }
+        this._setState('disconnected'); // last, because a listener may call connect()
+    }
+    /** Forgets the socket and everything that belongs to it. */
+    _reset() {
         this._clearTimers();
+        this._ws = null;
         this.socketId = null;
         this.user._left();
-        if (code === USER_DISCONNECTED)
-            this._intentional = true;
         Object.values(this._channels).forEach(ch => { ch.subscribed = false; ch.subscriptionCount = null; });
-        if (this._intentional) {
-            this._setState('disconnected');
-            return;
-        }
-        this._setState('disconnected');
-        const max = this._cfg.maxRetries;
-        if (max > 0 && this._retries >= max) {
-            console.warn('[AmarWave] Max reconnect attempts reached.');
-            return;
-        }
-        const delay = Math.min(this._cfg.reconnectDelay * Math.pow(2, this._retries), this._cfg.maxReconnectDelay);
-        this._retries++;
-        this._reTimer = setTimeout(() => this._openSocket(), delay);
+    }
+    /** Doubles with each try. Partly random, so that not everybody comes back at the same moment. */
+    _delay(tries) {
+        const delay = Math.min(this._cfg.reconnectDelay * 2 ** tries, this._cfg.maxReconnectDelay);
+        return delay * (0.5 + Math.random() / 2);
+    }
+    /** Notices that the internet is back or that the page is shown again. */
+    _listen() {
+        var _a;
+        const target = globalThis;
+        if (this._unlisten || typeof target.addEventListener !== 'function')
+            return; // Node.js
+        const check = () => { this.checkConnection(); };
+        const shown = () => { var _a; if (((_a = target.document) === null || _a === void 0 ? void 0 : _a.visibilityState) === 'visible')
+            check(); };
+        target.addEventListener('online', check);
+        target.addEventListener('pageshow', check);
+        (_a = target.document) === null || _a === void 0 ? void 0 : _a.addEventListener('visibilitychange', shown);
+        this._unlisten = () => {
+            var _a, _b, _c;
+            (_a = target.removeEventListener) === null || _a === void 0 ? void 0 : _a.call(target, 'online', check);
+            (_b = target.removeEventListener) === null || _b === void 0 ? void 0 : _b.call(target, 'pageshow', check);
+            (_c = target.document) === null || _c === void 0 ? void 0 : _c.removeEventListener('visibilitychange', shown);
+            this._unlisten = null;
+        };
     }
     // ─── User sign-in ─────────────────────────────────────────────────────────
     async _doSignin() {
         const socketId = this.socketId;
-        try {
-            const signed = await this._askServer(this._cfg.userAuthEndpoint, { socket_id: socketId });
-            if (socketId !== this.socketId)
-                return; // connected again meanwhile
+        if (this._signingIn === socketId)
+            return;
+        this._signingIn = socketId;
+        const signed = await this._askServer(this._cfg.userAuthEndpoint, {}, () => this._signin, (message) => this.user._failed(message));
+        if (this._signingIn === socketId)
+            this._signingIn = null;
+        if (signed)
             this._rawSend({ event: 'amarwave:signin', data: { auth: signed['auth'], user_data: signed['user_data'] } });
-        }
-        catch (e) {
-            if (socketId === this.socketId)
-                this.user._failed(e.message);
-        }
     }
     // ─── Channel subscribe ────────────────────────────────────────────────────
     async _doSubscribe(ch) {
@@ -1158,7 +1230,8 @@ class AmarWave extends EventEmitter {
                     payload.data['channel_data'] = cd;
                 }
                 else {
-                    await this._serverAuth(ch, payload);
+                    if (!await this._serverAuth(ch, payload))
+                        return;
                 }
             }
             else if (name.startsWith('private-')) {
@@ -1167,7 +1240,8 @@ class AmarWave extends EventEmitter {
                     payload.data['auth'] = `${this._cfg.appKey}:${sig}`;
                 }
                 else {
-                    await this._serverAuth(ch, payload);
+                    if (!await this._serverAuth(ch, payload))
+                        return;
                 }
             }
         }
@@ -1182,22 +1256,54 @@ class AmarWave extends EventEmitter {
         this._rawSend(payload);
     }
     async _serverAuth(ch, payload) {
-        Object.assign(payload.data, await this._askServer(this._cfg.authEndpoint, {
-            socket_id: this.socketId,
-            channel_name: ch.name,
-        }));
+        const signed = await this._askServer(this._cfg.authEndpoint, { channel_name: ch.name }, () => this._channels[ch.name] === ch, (message) => ch._fireEvent('error', message));
+        if (signed)
+            Object.assign(payload.data, signed);
+        return signed !== null;
     }
-    /** Asks the website's own server for a signature. */
-    async _askServer(url, body) {
+    /**
+     * Asks the website's own server for a signature. On a bad network it asks again, as
+     * long as the connection is the same and `wanted`. A refusal is final. `failed`
+     * hears about the first problem and about a refusal.
+     */
+    async _askServer(url, body, wanted, failed) {
         var _a, _b;
-        const res = await fetch(url, {
-            method: 'POST',
-            headers: Object.assign({ 'Content-Type': 'application/json' }, ((_b = (_a = this._cfg.auth) === null || _a === void 0 ? void 0 : _a.headers) !== null && _b !== void 0 ? _b : {})),
-            body: JSON.stringify(body),
-        });
-        if (!res.ok)
-            throw new Error(`Auth failed: ${res.status}`);
-        return await res.json();
+        const socketId = this.socketId;
+        const same = () => socketId !== null && socketId === this.socketId && wanted();
+        for (let tries = 0; same(); tries++) {
+            let refused = false;
+            const abort = new AbortController();
+            const timer = setTimeout(() => abort.abort(), this._cfg.connectTimeout);
+            try {
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers: Object.assign({ 'Content-Type': 'application/json' }, ((_b = (_a = this._cfg.auth) === null || _a === void 0 ? void 0 : _a.headers) !== null && _b !== void 0 ? _b : {})),
+                    body: JSON.stringify(Object.assign({ socket_id: socketId }, body)),
+                    signal: abort.signal,
+                });
+                if (res.ok) {
+                    const signed = await res.json();
+                    return same() ? signed : null; // connected again meanwhile
+                }
+                refused = res.status < 500 && res.status !== 408 && res.status !== 429;
+                throw new Error(`Auth failed: ${res.status}`);
+            }
+            catch (e) {
+                if (!same())
+                    return null;
+                const message = abort.signal.aborted ? 'Auth took too long' : e.message;
+                if (tries === 0 || refused)
+                    failed(message);
+                if (refused)
+                    return null;
+                console.warn(`[AmarWave] ${message}, trying again`);
+            }
+            finally {
+                clearTimeout(timer);
+            }
+            await new Promise((resolve) => setTimeout(resolve, this._delay(tries)));
+        }
+        return null;
     }
     // ─── Utilities ────────────────────────────────────────────────────────────
     _rawSend(payload) {
@@ -1213,17 +1319,21 @@ class AmarWave extends EventEmitter {
     }
     _resetActivity() {
         this._clearActivityTimer();
-        this._actTimer = setTimeout(() => {
-            const ping = this._cfg.disableStats
-                ? { event: 'amarwave:ping', data: { stats: false } }
-                : { event: 'amarwave:ping', data: {} };
-            this._rawSend(ping);
-            this._pongTimer = setTimeout(() => {
-                var _a;
-                console.warn('[AmarWave] Pong timeout — reconnecting');
-                (_a = this._ws) === null || _a === void 0 ? void 0 : _a.close();
-            }, this._cfg.pongTimeout);
-        }, this._cfg.activityTimeout);
+        this._actTimer = setTimeout(() => this._ping(), this._cfg.activityTimeout);
+    }
+    _ping() {
+        this._clearPongTimer();
+        this._rawSend({ event: 'amarwave:ping', data: this._cfg.disableStats ? { stats: false } : {} });
+        this._pongTimer = setTimeout(() => {
+            console.warn('[AmarWave] Pong timeout — reconnecting');
+            this._drop();
+        }, this._cfg.pongTimeout);
+    }
+    _clearConnTimer() {
+        if (this._connTimer !== null) {
+            clearTimeout(this._connTimer);
+            this._connTimer = null;
+        }
     }
     _clearActivityTimer() {
         if (this._actTimer !== null) {
@@ -1238,6 +1348,7 @@ class AmarWave extends EventEmitter {
         }
     }
     _clearTimers() {
+        this._clearConnTimer();
         this._clearActivityTimer();
         this._clearPongTimer();
         if (this._reTimer !== null) {

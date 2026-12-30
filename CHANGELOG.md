@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.6.0
+
+- The client never gives up. Before, it stopped after 5 failed tries and stayed offline. `maxRetries` still sets a limit; its default is now 0, no limit.
+- It comes back at once when the internet returns and when the page is shown again. `aw.checkConnection()` does the same by hand.
+- A dead connection is noticed after about 40 seconds. Before, it took up to 150 seconds. The defaults are now `activityTimeout: 25000` and `pongTimeout: 15000`.
+- New: `connectTimeout`, 20 seconds. Connecting, or asking your auth endpoint, no longer waits forever on a bad network.
+- The login of a private channel and the user sign-in are tried again when your server cannot be reached or answers 5xx, 408 or 429. A refusal, such as 403, is final.
+- The wait between tries is partly random, so that not everybody comes back at the same moment.
+
 ## 2.5.0
 
 - New: `subscriptionCount` and the event `subscription_count` on a channel, the live number of subscribers. Turn it on in the settings of your app.

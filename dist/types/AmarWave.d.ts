@@ -27,12 +27,16 @@ export declare class AmarWave extends EventEmitter {
     private _ws;
     private _channels;
     private _retries;
-    private _intentional;
+    /** `connect()` was called, and nobody disconnected since. */
+    private _wanted;
+    private _connTimer;
     private _actTimer;
     private _pongTimer;
     private _reTimer;
     private _beams;
     private _signin;
+    private _signingIn;
+    private _unlisten;
     constructor(config: AmarWaveConfig);
     /**
      * Open the WebSocket. No-op if already connected/connecting.
@@ -44,6 +48,12 @@ export declare class AmarWave extends EventEmitter {
      * Returns `this` for chaining.
      */
     disconnect(): this;
+    /**
+     * See now whether the connection still works, and connect again if not. The
+     * package does this by itself when the internet returns and when the page is
+     * shown again.
+     */
+    checkConnection(): this;
     /**
      * Subscribe to a channel. Auto-connects if needed.
      * Returns a `Channel` immediately — safe to `.bind()` and `.publish()` at once.
@@ -124,6 +134,8 @@ export declare class AmarWave extends EventEmitter {
     _sendClientEvent(channel: string, event: string, data: unknown): boolean;
     private _buildWsURL;
     private _openSocket;
+    /** Closes the socket without waiting for the answer, which a dead one never gives. */
+    private _drop;
     private _onOpen;
     private _onRawMessage;
     /** The channel of a message, also the one with the events for the user. */
@@ -131,14 +143,26 @@ export declare class AmarWave extends EventEmitter {
     private _handleMessage;
     private _onError;
     private _onClose;
+    /** Forgets the socket and everything that belongs to it. */
+    private _reset;
+    /** Doubles with each try. Partly random, so that not everybody comes back at the same moment. */
+    private _delay;
+    /** Notices that the internet is back or that the page is shown again. */
+    private _listen;
     private _doSignin;
     private _doSubscribe;
     private _serverAuth;
-    /** Asks the website's own server for a signature. */
+    /**
+     * Asks the website's own server for a signature. On a bad network it asks again, as
+     * long as the connection is the same and `wanted`. A refusal is final. `failed`
+     * hears about the first problem and about a refusal.
+     */
     private _askServer;
     private _rawSend;
     private _setState;
     private _resetActivity;
+    private _ping;
+    private _clearConnTimer;
     private _clearActivityTimer;
     private _clearPongTimer;
     private _clearTimers;
