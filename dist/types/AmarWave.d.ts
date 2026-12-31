@@ -3,7 +3,7 @@ import { Channel } from './Channel';
 import { Connection } from './Connection';
 import { User } from './User';
 import { Beams } from './Beams';
-import type { AmarWaveConfig, BeamsConfig, ConnectionState, EventListener, UserAuth, UserData } from './types';
+import type { AmarWaveConfig, BeamsConfig, ConnectionState, EventListener, CallAuth, CallRequest, UserAuth, UserData } from './types';
 /**
  * AmarWave real-time WebSocket client.
  *
@@ -123,6 +123,18 @@ export declare class AmarWave extends EventEmitter {
      */
     authenticateUser(socketId: string, user: UserData): Promise<UserAuth>;
     /**
+     * The answer of the `authEndpoint` of `amarwave-calls`. For your server: needs
+     * the App Secret. Take the user from your own login, never from the request, and
+     * check first whether this user may call everybody in `to`.
+     *
+     * @example
+     * app.post('/call/auth', async (req, res) => {
+     *   if (!req.body.to.every((id) => mayCall(req.user, id))) return res.sendStatus(403);
+     *   res.json(await aw.authorizeCall(req.body, req.user.id));
+     * });
+     */
+    authorizeCall(request: CallRequest, userId: string | number): Promise<CallAuth>;
+    /**
      * Push notifications in the browser. Needs a key with Beams turned on, and
      * `amarwave-sw.js` on your website. Does not open a WebSocket.
      *
@@ -134,7 +146,8 @@ export declare class AmarWave extends EventEmitter {
     beams(config?: BeamsConfig): Beams;
     bind(event: 'connected' | 'disconnected' | 'connecting', fn: () => void): this;
     bind(event: 'error', fn: EventListener<Error>): this;
-    /** Protocol, host and port of the HTTP API. */
+    /** Protocol, host and port of the HTTP API, as `https://amarwave.com`. */
+    get apiUrl(): string;
     private _apiOrigin;
     /** @internal Called by Channel.publish() and aw.publish(). */
     _httpPublish(channelName: string, event: string, data: unknown): Promise<boolean>;

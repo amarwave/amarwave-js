@@ -34,6 +34,8 @@ export type {
   GlobalEventListener,
   Member,
   UserAuth,
+  CallAuth,
+  CallRequest,
   UserData,
 } from './types';
 

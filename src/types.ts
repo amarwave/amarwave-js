@@ -205,6 +205,19 @@ export interface UserAuth {
   user_data: string;
 }
 
+/** What the browser asks before a call. `call_id` is set to add people to a running call. */
+export interface CallRequest {
+  to:       (string | number)[];
+  video?:   boolean;
+  call_id?: string;
+}
+
+/** What your server answers with `authorizeCall()`. */
+export interface CallAuth {
+  auth: string;
+  call: string;
+}
+
 // ─── Event maps ──────────────────────────────────────────────────────────────
 
 /** Events emitted on the AmarWave instance (connection-level). */

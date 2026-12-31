@@ -894,6 +894,12 @@ class PollSocket {
     }
 }
 
+function checkUserId(value) {
+    const id = String(value !== null && value !== void 0 ? value : '');
+    if (!id || new TextEncoder().encode(id).length > 164)
+        throw new Error('The user needs an id of 1 to 164 characters');
+    return id;
+}
 /** Close code of the server after `disconnectUser()`. */
 const USER_DISCONNECTED = 4009;
 /**
@@ -1149,18 +1155,41 @@ class AmarWave extends EventEmitter {
      * });
      */
     async authenticateUser(socketId, user) {
-        var _a;
         // The browser sends the socket ID. With a ":" it could change what is signed.
         if (!/^[\w-]+\.[\w-]+$/.test(socketId))
             throw new Error('Invalid socket ID');
         if (!this._cfg.appSecret)
             throw new Error('authenticateUser() needs appSecret');
-        const id = String((_a = user === null || user === void 0 ? void 0 : user.id) !== null && _a !== void 0 ? _a : '');
-        if (!id || id.length > 164)
-            throw new Error('The user needs an id of 1 to 164 characters');
+        const id = checkUserId(user === null || user === void 0 ? void 0 : user.id);
         const user_data = JSON.stringify(Object.assign(Object.assign({}, user), { id }));
         const signature = await hmacSHA256(this._cfg.appSecret, `${socketId}::user::${user_data}`);
         return { auth: `${this._cfg.appKey}:${signature}`, user_data };
+    }
+    /**
+     * The answer of the `authEndpoint` of `amarwave-calls`. For your server: needs
+     * the App Secret. Take the user from your own login, never from the request, and
+     * check first whether this user may call everybody in `to`.
+     *
+     * @example
+     * app.post('/call/auth', async (req, res) => {
+     *   if (!req.body.to.every((id) => mayCall(req.user, id))) return res.sendStatus(403);
+     *   res.json(await aw.authorizeCall(req.body, req.user.id));
+     * });
+     */
+    async authorizeCall(request, userId) {
+        var _a;
+        if (!this._cfg.appSecret)
+            throw new Error('authorizeCall() needs appSecret');
+        const to = Array.isArray(request === null || request === void 0 ? void 0 : request.to) ? request.to.map(String) : [];
+        if (to.length < 1 || to.length > 49)
+            throw new Error('to must have 1 to 49 user IDs');
+        const bytes = new TextEncoder().encode(JSON.stringify({
+            user_id: checkUserId(userId), to: to.map(checkUserId), video: request.video === true,
+            call_id: String((_a = request.call_id) !== null && _a !== void 0 ? _a : ''), time: Math.floor(Date.now() / 1000),
+        }));
+        // As base64url it never contains a ":", so it can never pass as the signature of a channel.
+        const call = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        return { auth: `${this._cfg.appKey}:${await hmacSHA256(this._cfg.appSecret, `call|${call}`)}`, call };
     }
     /**
      * Push notifications in the browser. Needs a key with Beams turned on, and
@@ -1182,7 +1211,10 @@ class AmarWave extends EventEmitter {
     bind(event, fn) {
         return super.bind(event, fn);
     }
-    /** Protocol, host and port of the HTTP API. */
+    /** Protocol, host and port of the HTTP API, as `https://amarwave.com`. */
+    get apiUrl() {
+        return this._apiOrigin();
+    }
     _apiOrigin() {
         const c = this._cfg;
         // Port 443 implies HTTPS regardless of forceTLS (cloud cluster resolves to 443)

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8.0
+
+- New on your server: `authorizeCall()` allows a user to call others with the new package `amarwave-calls`, for audio and video calls.
+- New: `aw.apiUrl`, the address of the HTTP API.
+- `authenticateUser()` counts the 164 characters of a user ID as bytes, as AmarWave does.
+
 ## 2.7.0
 
 - New: works on networks that block WebSocket. When it does not open within 5 seconds, the client connects with normal HTTPS requests, and goes back to WebSocket when that works again. Turn it off with `fallback: false`.

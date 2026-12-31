@@ -144,6 +144,17 @@ interface UserAuth {
     auth: string;
     user_data: string;
 }
+/** What the browser asks before a call. `call_id` is set to add people to a running call. */
+interface CallRequest {
+    to: (string | number)[];
+    video?: boolean;
+    call_id?: string;
+}
+/** What your server answers with `authorizeCall()`. */
+interface CallAuth {
+    auth: string;
+    call: string;
+}
 /** Events emitted on the AmarWave instance (connection-level). */
 interface AmarWaveEventMap {
     connecting: undefined;
@@ -571,6 +582,18 @@ declare class AmarWave extends EventEmitter {
      */
     authenticateUser(socketId: string, user: UserData): Promise<UserAuth>;
     /**
+     * The answer of the `authEndpoint` of `amarwave-calls`. For your server: needs
+     * the App Secret. Take the user from your own login, never from the request, and
+     * check first whether this user may call everybody in `to`.
+     *
+     * @example
+     * app.post('/call/auth', async (req, res) => {
+     *   if (!req.body.to.every((id) => mayCall(req.user, id))) return res.sendStatus(403);
+     *   res.json(await aw.authorizeCall(req.body, req.user.id));
+     * });
+     */
+    authorizeCall(request: CallRequest, userId: string | number): Promise<CallAuth>;
+    /**
      * Push notifications in the browser. Needs a key with Beams turned on, and
      * `amarwave-sw.js` on your website. Does not open a WebSocket.
      *
@@ -582,7 +605,8 @@ declare class AmarWave extends EventEmitter {
     beams(config?: BeamsConfig): Beams;
     bind(event: 'connected' | 'disconnected' | 'connecting', fn: () => void): this;
     bind(event: 'error', fn: EventListener<Error>): this;
-    /** Protocol, host and port of the HTTP API. */
+    /** Protocol, host and port of the HTTP API, as `https://amarwave.com`. */
+    get apiUrl(): string;
     private _apiOrigin;
     /** @internal Called by Channel.publish() and aw.publish(). */
     _httpPublish(channelName: string, event: string, data: unknown): Promise<boolean>;
@@ -645,4 +669,4 @@ interface ClusterEntry {
 declare const CLUSTERS: Partial<Record<ClusterName, ClusterEntry>>;
 
 export { AmarWave, Beams, BeamsError, CLUSTERS, Channel, Connection, EventEmitter, User, Watchlist, AmarWave as default };
-export type { AmarWaveConfig, AmarWaveEventMap, AuthOptions, BeamsConfig, BeamsState, ChannelEventMap, ClusterName, ConnectionState, EventListener, GlobalEventListener, Member, ResolvedConfig, Transport, UserAuth, UserData };
+export type { AmarWaveConfig, AmarWaveEventMap, AuthOptions, BeamsConfig, BeamsState, CallAuth, CallRequest, ChannelEventMap, ClusterName, ConnectionState, EventListener, GlobalEventListener, Member, ResolvedConfig, Transport, UserAuth, UserData };

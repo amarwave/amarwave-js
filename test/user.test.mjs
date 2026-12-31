@@ -141,3 +141,20 @@ test('cache channel', { timeout: 10000 }, async (t) => {
   await aw.subscribe('cache-empty').once('cache_miss');
   assert.deepEqual(await aw.subscribe('cache-btc').once('price'), { v: 2 });
 });
+
+test('authorizeCall signs who may call whom', async () => {
+  const { createHmac } = await import('node:crypto');
+  const aw = new AmarWave({ appKey: 'k', appSecret: 's' });
+  const { auth, call } = await aw.authorizeCall({ to: [8, 'সারা'], video: true, call_id: 'c1', user_id: 'admin' }, 7);
+  assert.equal(auth, 'k:' + createHmac('sha256', 's').update(`call|${call}`).digest('hex'));
+  assert.match(call, /^[\w-]+$/); // no ":", so it is never the signature of a channel
+  const { time, ...order } = JSON.parse(Buffer.from(call, 'base64url'));
+  assert.ok(Math.abs(Date.now() / 1000 - time) < 2);
+  assert.deepEqual(order, { user_id: '7', to: ['8', 'সারা'], video: true, call_id: 'c1' });
+  for (const [request, user] of [[{}, 7], [undefined, 7], [{ to: [] }, 7], [{ to: 'x' }, 7], [{ to: [''] }, 7],
+    [{ to: Array(50).fill('x') }, 7], [{ to: ['8'] }, ''], [{ to: ['8'] }, undefined], [{ to: ['x'.repeat(165)] }, 7]]) {
+    await assert.rejects(aw.authorizeCall(request, user));
+  }
+  await assert.rejects(new AmarWave({ appKey: 'k' }).authorizeCall({ to: ['8'] }, 7), /appSecret/);
+  assert.equal(aw.apiUrl, 'https://amarwave.com');
+});
