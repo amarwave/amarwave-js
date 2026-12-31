@@ -672,6 +672,207 @@
             h === 'localhost' || h.endsWith('.localhost') || h === '::1' || LOCAL_IPV4.test(h);
     }
 
+    /**
+     * A connection over normal HTTPS requests, for networks that block WebSocket.
+     * It is used like a WebSocket: one request waits for messages, then the next one.
+     */
+    const RECEIVE_TIMEOUT = 35000; // the server answers after 20 seconds at the latest
+    const GIVE_UP_AFTER = 20000; // the server forgets a client that does not ask for 30 seconds
+    const MAX_SEND = 200000;
+    /** How long the package does not try WebSocket first, after it was blocked. */
+    const BLOCKED_FOR = 3600000;
+    const blocked = {}; // host → until when
+    function storage() {
+        var _a;
+        try {
+            return (_a = globalThis.window) === null || _a === void 0 ? void 0 : _a.localStorage;
+        }
+        catch (_b) {
+            return undefined;
+        } // not allowed
+    }
+    /** Whether this network blocked WebSocket a short time ago, also on an earlier page. */
+    function isBlocked(host) {
+        var _a, _b, _c;
+        let until = (_a = blocked[host]) !== null && _a !== void 0 ? _a : 0;
+        try {
+            until = Math.max(until, Number((_c = (_b = storage()) === null || _b === void 0 ? void 0 : _b.getItem(`amarwave-blocked-${host}`)) !== null && _c !== void 0 ? _c : 0));
+        }
+        catch ( /* not needed */_d) { /* not needed */ }
+        return until > Date.now() && until <= Date.now() + BLOCKED_FOR;
+    }
+    function setBlocked(host, is) {
+        var _a, _b;
+        const key = `amarwave-blocked-${host}`;
+        blocked[host] = is ? Date.now() + BLOCKED_FOR : 0;
+        try {
+            if (is)
+                (_a = storage()) === null || _a === void 0 ? void 0 : _a.setItem(key, String(blocked[host]));
+            else
+                (_b = storage()) === null || _b === void 0 ? void 0 : _b.removeItem(key);
+        }
+        catch ( /* not needed */_c) { /* not needed */ }
+    }
+    /** The server said no, or the connection has ended there. Asking again would not help. */
+    class Refused extends Error {
+    }
+    class PollSocket {
+        /** `wsURL` is the address of the WebSocket. */
+        constructor(wsURL, openTimeout) {
+            this.readyState = 0; // CONNECTING, then 1 OPEN, then 3 CLOSED, like a WebSocket
+            this.onopen = null;
+            this.onmessage = null;
+            /** The server answered, without a message. */
+            this.onalive = null;
+            this.onerror = null;
+            this.onclose = null;
+            this._session = '';
+            this._n = 0;
+            this._queue = [];
+            this._sending = false;
+            this._requests = new Set();
+            this._hidden = () => this._ended();
+            const [path, query] = wsURL.replace(/^ws/, 'http').split('?');
+            this._url = `${path}/poll/`;
+            void this._run(`open?${query}`, openTimeout);
+        }
+        send(message) {
+            this._queue.push(message);
+            if (!this._sending)
+                void this._flush();
+        }
+        close() {
+            var _a;
+            if (this.readyState === 3)
+                return;
+            this.readyState = 3;
+            this._requests.forEach((r) => r.abort());
+            const target = globalThis;
+            (_a = target.removeEventListener) === null || _a === void 0 ? void 0 : _a.call(target, 'pagehide', this._hidden);
+            if (this._session)
+                this._post('close', this._body(), 5000, true).catch(() => { });
+        }
+        async _run(open, openTimeout) {
+            var _a, _b, _c;
+            try {
+                const first = await this._ask(open, '', openTimeout);
+                if (!first.session)
+                    throw new Error('Invalid answer');
+                this._session = first.session;
+                if (this.readyState === 3) {
+                    this._post('close', this._body(), 5000, true).catch(() => { });
+                    return;
+                }
+                this.readyState = 1;
+                const target = globalThis;
+                (_a = target.addEventListener) === null || _a === void 0 ? void 0 : _a.call(target, 'pagehide', this._hidden);
+                (_b = this.onopen) === null || _b === void 0 ? void 0 : _b.call(this);
+                this._take(first);
+            }
+            catch (e) {
+                if (this.readyState === 3)
+                    return;
+                (_c = this.onerror) === null || _c === void 0 ? void 0 : _c.call(this, e);
+                this._ended();
+                return;
+            }
+            for (let failing = 0; this.readyState === 1;) {
+                try {
+                    const answer = await this._ask('receive', this._body(`"n":${this._n}`), RECEIVE_TIMEOUT);
+                    failing = 0;
+                    this._take(answer);
+                }
+                catch (e) {
+                    failing || (failing = Date.now());
+                    if (e instanceof Refused || Date.now() - failing > GIVE_UP_AFTER)
+                        this._ended();
+                    else
+                        await new Promise((resolve) => setTimeout(resolve, 1000));
+                }
+            }
+        }
+        _take(answer) {
+            var _a, _b;
+            this._n = answer.n; // confirmed with the next request
+            if (answer.messages.length === 0 && this.readyState === 1)
+                (_a = this.onalive) === null || _a === void 0 ? void 0 : _a.call(this);
+            for (const message of answer.messages) {
+                if (this.readyState !== 1)
+                    return;
+                (_b = this.onmessage) === null || _b === void 0 ? void 0 : _b.call(this, { data: JSON.stringify(message) });
+            }
+            if (answer.closed)
+                this._ended(answer.closed);
+        }
+        /** One request at a time, so that the messages arrive in order. */
+        async _flush() {
+            this._sending = true;
+            try {
+                while (this.readyState === 1) {
+                    await null; // what is sent in the same moment goes together
+                    let count = 0;
+                    for (let size = 0; count < this._queue.length; count++) {
+                        size += this._queue[count].length;
+                        if (count > 0 && size > MAX_SEND)
+                            break;
+                    }
+                    if (count === 0)
+                        break;
+                    await this._post('send', this._body(`"messages":[${this._queue.splice(0, count).join(',')}]`), 15000);
+                }
+            }
+            catch (_a) {
+                this._ended(); // nobody knows whether it arrived: start again
+            }
+            finally {
+                this._sending = false;
+            }
+        }
+        _body(rest) {
+            return `{"session":${JSON.stringify(this._session)}${rest ? `,${rest}` : ''}}`;
+        }
+        async _ask(action, body, timeout) {
+            const answer = JSON.parse(await this._post(action, body, timeout)); // not JSON: a login page
+            if (typeof (answer === null || answer === void 0 ? void 0 : answer.n) !== 'number' || !Array.isArray(answer.messages))
+                throw new Error('Invalid answer');
+            return answer;
+        }
+        async _post(action, body, timeout, keepalive = false) {
+            var _a;
+            const abort = new AbortController();
+            const timer = setTimeout(() => abort.abort(), timeout);
+            if (!keepalive)
+                this._requests.add(abort);
+            try {
+                // Text needs no extra request to ask for permission (CORS).
+                const res = await fetch(this._url + action, {
+                    method: 'POST', headers: { 'Content-Type': 'text/plain' }, body, keepalive, signal: abort.signal,
+                });
+                const text = await res.text();
+                if (res.ok)
+                    return text;
+                let reason = '';
+                try {
+                    reason = (_a = JSON.parse(text).error) !== null && _a !== void 0 ? _a : '';
+                }
+                catch ( /* not from us */_b) { /* not from us */ }
+                const error = `Connection refused: ${reason || res.status}`;
+                throw reason && res.status < 500 ? new Refused(error) : new Error(error);
+            }
+            finally {
+                clearTimeout(timer);
+                this._requests.delete(abort);
+            }
+        }
+        _ended(code) {
+            var _a;
+            if (this.readyState === 3)
+                return;
+            this.close();
+            (_a = this.onclose) === null || _a === void 0 ? void 0 : _a.call(this, { code });
+        }
+    }
+
     /** Close code of the server after `disconnectUser()`. */
     const USER_DISCONNECTED = 4009;
     /**
@@ -686,7 +887,7 @@
     class AmarWave extends EventEmitter {
         // ─── Constructor ──────────────────────────────────────────────────────────
         constructor(config) {
-            var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q, _r, _s, _t, _u, _v, _w, _x, _y, _z;
+            var _a, _b, _c, _d, _e, _f, _g, _h, _j, _k, _l, _m, _o, _p, _q, _r, _s, _t, _u, _v, _w, _x, _y, _z, _0;
             super();
             // ── Public ────────────────────────────────────────────────────────────────
             /** Socket ID assigned by the server. `null` when disconnected. */
@@ -696,6 +897,13 @@
             /** The signed-in user. See `signin()`. */
             this.user = new User();
             this._ws = null;
+            /** The connection without WebSocket: in use, or still trying next to a slow WebSocket. */
+            this._poll = null;
+            this._pollTimer = null;
+            this._probe = null;
+            this._probeTimer = null;
+            this._fallbackAfter = 5000;
+            this._probeAfter = 60000;
             this._channels = {};
             this._retries = 0;
             /** `connect()` was called, and nobody disconnected since. */
@@ -731,13 +939,14 @@
                 activityTimeout: (_t = config.activityTimeout) !== null && _t !== void 0 ? _t : 25000,
                 pongTimeout: (_u = config.pongTimeout) !== null && _u !== void 0 ? _u : 15000,
                 connectTimeout: (_v = config.connectTimeout) !== null && _v !== void 0 ? _v : 20000,
-                disableStats: (_w = config.disableStats) !== null && _w !== void 0 ? _w : false,
-                enabledTransports: (_x = config.enabledTransports) !== null && _x !== void 0 ? _x : ['ws'],
+                fallback: (_w = config.fallback) !== null && _w !== void 0 ? _w : true,
+                disableStats: (_x = config.disableStats) !== null && _x !== void 0 ? _x : false,
+                enabledTransports: (_y = config.enabledTransports) !== null && _y !== void 0 ? _y : ['ws'],
             };
             // Resolve cluster → fill wsHost/wsPort/wssPort/apiHost/apiPort
             // Only when the caller did NOT explicitly provide wsHost.
             if (!config.wsHost) {
-                const clusterKey = ((_y = raw.cluster) !== null && _y !== void 0 ? _y : 'default').toLowerCase();
+                const clusterKey = ((_z = raw.cluster) !== null && _z !== void 0 ? _z : 'default').toLowerCase();
                 const clusterCfg = CLUSTERS[clusterKey];
                 const useTLS = raw.forceTLS || raw.enabledTransports.includes('wss');
                 if (clusterCfg) {
@@ -755,7 +964,7 @@
                                 (clusterCfg.api.startsWith('https') ? 443 : 80);
                         }
                     }
-                    catch ( /* leave defaults if URL parse fails */_0) { /* leave defaults if URL parse fails */ }
+                    catch ( /* leave defaults if URL parse fails */_1) { /* leave defaults if URL parse fails */ }
                 }
                 else if (raw.cluster && raw.cluster !== 'default') {
                     // Raw hostname passed as cluster (e.g. 'amarwave.com', 'localhost')
@@ -771,7 +980,7 @@
             if (!raw.apiHost)
                 raw.apiHost = raw.wsHost;
             this._cfg = raw;
-            this._apiTLS = (_z = config.forceTLS) !== null && _z !== void 0 ? _z : !isLocalServer(cluster, raw.apiHost);
+            this._apiTLS = (_0 = config.forceTLS) !== null && _0 !== void 0 ? _0 : !isLocalServer(cluster, raw.apiHost);
             this.connection = new Connection(() => this.socketId);
         }
         // ─── Public API ───────────────────────────────────────────────────────────
@@ -801,6 +1010,12 @@
             (_a = this._unlisten) === null || _a === void 0 ? void 0 : _a.call(this);
             this._drop('user');
             return this;
+        }
+        /** How it is connected now: `'http'` on a network that blocks WebSocket. */
+        get transport() {
+            if (this.state !== 'connected')
+                return null;
+            return this._ws === this._poll ? 'http' : 'websocket';
         }
         /**
          * See now whether the connection still works, and connect again if not. The
@@ -1006,28 +1221,125 @@
             this._setState('connecting');
             if (!this._wanted)
                 return; // a listener called disconnect()
+            this._connTimer = setTimeout(() => {
+                this._onError(new Error('Connecting took too long'));
+                this._drop();
+            }, this._cfg.connectTimeout);
+            const fallback = this._cfg.fallback && typeof fetch === 'function';
+            if (fallback && isBlocked(this._cfg.wsHost)) {
+                this._openPoll();
+                return;
+            }
             let ws;
             try {
                 ws = new WebSocket(this._buildWsURL());
             }
             catch (e) {
-                this._onError(e);
+                if (fallback) {
+                    this._openPoll();
+                }
+                else {
+                    this._clearConnTimer();
+                    this._onError(e);
+                }
                 return;
             }
             this._ws = ws;
             // A socket that was given up can still report something later.
+            const failed = () => fallback && this.socketId === null;
             ws.onopen = () => { if (ws === this._ws)
                 this._onOpen(); };
             ws.onmessage = (e) => { if (ws === this._ws)
                 this._onRawMessage(e); };
-            ws.onerror = () => { if (ws === this._ws)
+            ws.onerror = () => { if (ws === this._ws && !failed())
                 this._onError(new Error('WebSocket error')); };
-            ws.onclose = (e) => { if (ws === this._ws)
-                this._onClose(e === null || e === void 0 ? void 0 : e.code); };
-            this._connTimer = setTimeout(() => {
-                this._onError(new Error('Connecting took too long'));
-                this._drop();
-            }, this._cfg.connectTimeout);
+            ws.onclose = (e) => {
+                if (ws !== this._ws)
+                    return;
+                if (failed())
+                    this._openPoll();
+                else
+                    this._onClose(e === null || e === void 0 ? void 0 : e.code);
+            };
+            // Some networks do not refuse a WebSocket, it just never opens.
+            if (fallback)
+                this._pollTimer = setTimeout(() => this._openPoll(ws), this._fallbackAfter);
+        }
+        /** Connects without WebSocket. Next to `slow`, a WebSocket that may still open: the first one wins. */
+        _openPoll(slow = null) {
+            var _a;
+            if (this._pollTimer !== null) {
+                clearTimeout(this._pollTimer);
+                this._pollTimer = null;
+            }
+            const poll = (_a = this._poll) !== null && _a !== void 0 ? _a : (this._poll = this._newPoll());
+            this._ws = slow !== null && slow !== void 0 ? slow : poll;
+        }
+        _newPoll() {
+            const poll = new PollSocket(this._buildWsURL(), this._cfg.connectTimeout);
+            poll.onopen = () => {
+                if (poll !== this._poll)
+                    return;
+                const slow = this._ws;
+                this._ws = poll;
+                if (slow !== poll)
+                    slow === null || slow === void 0 ? void 0 : slow.close();
+                setBlocked(this._cfg.wsHost, true);
+                this._probeTimer = setTimeout(() => this._probeWebSocket(), this._probeAfter);
+                this._onOpen();
+            };
+            poll.onmessage = (e) => { if (poll === this._ws)
+                this._onRawMessage(e); };
+            poll.onalive = () => { if (poll === this._ws) {
+                this._clearPongTimer();
+                this._resetActivity();
+            } };
+            poll.onerror = (e) => { if (poll === this._ws)
+                this._onError(e); };
+            poll.onclose = (e) => {
+                if (poll !== this._poll)
+                    return;
+                this._poll = null;
+                if (this.socketId === null)
+                    setBlocked(this._cfg.wsHost, false); // no better: begin with WebSocket next time
+                if (poll === this._ws)
+                    this._onClose(e.code);
+            };
+            return poll;
+        }
+        /** Changes back when WebSocket works again, for example on another network. */
+        _probeWebSocket() {
+            const again = () => {
+                this._endProbe();
+                setBlocked(this._cfg.wsHost, true);
+                this._probeTimer = setTimeout(() => this._probeWebSocket(), BLOCKED_FOR);
+            };
+            this._probeTimer = setTimeout(again, this._cfg.connectTimeout);
+            try {
+                const probe = this._probe = new WebSocket(this._buildWsURL());
+                probe.onerror = () => { }; // onclose follows
+                probe.onclose = () => { if (probe === this._probe)
+                    again(); };
+                probe.onmessage = () => {
+                    if (probe !== this._probe)
+                        return;
+                    setBlocked(this._cfg.wsHost, false);
+                    this._drop();
+                    this.checkConnection();
+                };
+            }
+            catch (_a) {
+                again();
+            }
+        }
+        _endProbe() {
+            if (this._probeTimer !== null) {
+                clearTimeout(this._probeTimer);
+                this._probeTimer = null;
+            }
+            const probe = this._probe;
+            this._probe = null;
+            probe === null || probe === void 0 ? void 0 : probe.close();
         }
         /** Closes the socket without waiting for the answer, which a dead one never gives. */
         _drop(reason) {
@@ -1073,6 +1385,7 @@
                     this.socketId = d.socket_id;
                     this._retries = 0;
                     this._clearConnTimer();
+                    this._keepOnly(this._ws);
                     this._setState('connected');
                     // Re-subscribe all channels (also handles reconnect)
                     Object.values(this._channels).forEach(ch => {
@@ -1175,9 +1488,20 @@
             }
             this._setState('disconnected'); // last, because a listener may call connect()
         }
+        /** Ends the attempt without WebSocket, unless it is `socket`. */
+        _keepOnly(socket) {
+            const poll = this._poll;
+            if (poll === null || poll === socket)
+                return;
+            this._poll = null;
+            poll.close();
+        }
         /** Forgets the socket and everything that belongs to it. */
         _reset() {
             this._clearTimers();
+            this._endProbe();
+            this._keepOnly(this._ws);
+            this._poll = null;
             this._ws = null;
             this.socketId = null;
             this.user._left();
@@ -1339,6 +1663,10 @@
             if (this._connTimer !== null) {
                 clearTimeout(this._connTimer);
                 this._connTimer = null;
+            }
+            if (this._pollTimer !== null) {
+                clearTimeout(this._pollTimer);
+                this._pollTimer = null;
             }
         }
         _clearActivityTimer() {

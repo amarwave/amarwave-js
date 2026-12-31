@@ -25,6 +25,13 @@ export declare class AmarWave extends EventEmitter {
     private _cfg;
     private _apiTLS;
     private _ws;
+    /** The connection without WebSocket: in use, or still trying next to a slow WebSocket. */
+    private _poll;
+    private _pollTimer;
+    private _probe;
+    private _probeTimer;
+    private _fallbackAfter;
+    private _probeAfter;
     private _channels;
     private _retries;
     /** `connect()` was called, and nobody disconnected since. */
@@ -48,6 +55,8 @@ export declare class AmarWave extends EventEmitter {
      * Returns `this` for chaining.
      */
     disconnect(): this;
+    /** How it is connected now: `'http'` on a network that blocks WebSocket. */
+    get transport(): 'websocket' | 'http' | null;
     /**
      * See now whether the connection still works, and connect again if not. The
      * package does this by itself when the internet returns and when the page is
@@ -134,6 +143,12 @@ export declare class AmarWave extends EventEmitter {
     _sendClientEvent(channel: string, event: string, data: unknown): boolean;
     private _buildWsURL;
     private _openSocket;
+    /** Connects without WebSocket. Next to `slow`, a WebSocket that may still open: the first one wins. */
+    private _openPoll;
+    private _newPoll;
+    /** Changes back when WebSocket works again, for example on another network. */
+    private _probeWebSocket;
+    private _endProbe;
     /** Closes the socket without waiting for the answer, which a dead one never gives. */
     private _drop;
     private _onOpen;
@@ -143,6 +158,8 @@ export declare class AmarWave extends EventEmitter {
     private _handleMessage;
     private _onError;
     private _onClose;
+    /** Ends the attempt without WebSocket, unless it is `socket`. */
+    private _keepOnly;
     /** Forgets the socket and everything that belongs to it. */
     private _reset;
     /** Doubles with each try. Partly random, so that not everybody comes back at the same moment. */

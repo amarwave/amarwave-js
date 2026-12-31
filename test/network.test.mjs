@@ -21,7 +21,10 @@ const client = (port, more) => {
 /** `answer` false: a connection that is open but dead. */
 async function start(t, { port = 0, auth, answer = () => true } = {}) {
   const server = { sockets: 0, subs: [], asked: 0 };
-  const http = createServer((req, res) => auth(++server.asked, res)).listen(port, '127.0.0.1');
+  const http = createServer((req, res) => {
+    if (req.url.startsWith('/ws/')) return res.writeHead(404).end(); // a server without the fallback
+    auth(++server.asked, res);
+  }).listen(port, '127.0.0.1');
   await once(http, 'listening');
   const wss = new WebSocketServer({ server: http });
   wss.on('connection', (ws) => {

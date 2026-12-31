@@ -6,6 +6,7 @@ import { hmacSHA256, uid } from './crypto';
 import { CLUSTERS }        from './clusters';
 import { Beams }           from './Beams';
 import { isLocalServer }   from './tls';
+import { BLOCKED_FOR, isBlocked, PollSocket, setBlocked } from './PollSocket';
 import type {
   AmarWaveConfig,
   BeamsConfig,
@@ -57,7 +58,14 @@ export class AmarWave extends EventEmitter {
 
   private _cfg:         ResolvedConfig;
   private _apiTLS:      boolean;
-  private _ws:          WebSocket | null = null;
+  private _ws:          WebSocket | PollSocket | null = null;
+  /** The connection without WebSocket: in use, or still trying next to a slow WebSocket. */
+  private _poll:        PollSocket | null = null;
+  private _pollTimer:   ReturnType<typeof setTimeout> | null = null;
+  private _probe:       WebSocket | null = null;
+  private _probeTimer:  ReturnType<typeof setTimeout> | null = null;
+  private _fallbackAfter: number = 5000;
+  private _probeAfter:  number = 60000;
   private _channels:    Record<string, Channel> = {};
   private _retries:     number = 0;
   /** `connect()` was called, and nobody disconnected since. */
@@ -100,6 +108,7 @@ export class AmarWave extends EventEmitter {
       activityTimeout:   config.activityTimeout    ?? 25000,
       pongTimeout:       config.pongTimeout        ?? 15000,
       connectTimeout:    config.connectTimeout     ?? 20000,
+      fallback:          config.fallback           ?? true,
       disableStats:      config.disableStats       ?? false,
       enabledTransports: config.enabledTransports  ?? ['ws'],
     };
@@ -174,6 +183,12 @@ export class AmarWave extends EventEmitter {
     this._unlisten?.();
     this._drop('user');
     return this;
+  }
+
+  /** How it is connected now: `'http'` on a network that blocks WebSocket. */
+  get transport(): 'websocket' | 'http' | null {
+    if (this.state !== 'connected') return null;
+    return this._ws === this._poll ? 'http' : 'websocket';
   }
 
   /**
@@ -388,23 +403,101 @@ export class AmarWave extends EventEmitter {
   private _openSocket(): void {
     this._setState('connecting');
     if (!this._wanted) return; // a listener called disconnect()
-    let ws: WebSocket;
-    try {
-      ws = new WebSocket(this._buildWsURL());
-    } catch (e) {
-      this._onError(e as Error);
-      return;
-    }
-    this._ws = ws;
-    // A socket that was given up can still report something later.
-    ws.onopen    = ()  => { if (ws === this._ws) this._onOpen(); };
-    ws.onmessage = (e) => { if (ws === this._ws) this._onRawMessage(e); };
-    ws.onerror   = ()  => { if (ws === this._ws) this._onError(new Error('WebSocket error')); };
-    ws.onclose   = (e) => { if (ws === this._ws) this._onClose(e?.code); };
     this._connTimer = setTimeout(() => {
       this._onError(new Error('Connecting took too long'));
       this._drop();
     }, this._cfg.connectTimeout);
+
+    const fallback = this._cfg.fallback && typeof fetch === 'function';
+    if (fallback && isBlocked(this._cfg.wsHost)) {
+      this._openPoll();
+      return;
+    }
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(this._buildWsURL());
+    } catch (e) {
+      if (fallback) {
+        this._openPoll();
+      } else {
+        this._clearConnTimer();
+        this._onError(e as Error);
+      }
+      return;
+    }
+    this._ws = ws;
+    // A socket that was given up can still report something later.
+    const failed = () => fallback && this.socketId === null;
+    ws.onopen    = ()  => { if (ws === this._ws) this._onOpen(); };
+    ws.onmessage = (e) => { if (ws === this._ws) this._onRawMessage(e); };
+    ws.onerror   = ()  => { if (ws === this._ws && !failed()) this._onError(new Error('WebSocket error')); };
+    ws.onclose   = (e) => {
+      if (ws !== this._ws) return;
+      if (failed()) this._openPoll();
+      else this._onClose(e?.code);
+    };
+    // Some networks do not refuse a WebSocket, it just never opens.
+    if (fallback) this._pollTimer = setTimeout(() => this._openPoll(ws), this._fallbackAfter);
+  }
+
+  /** Connects without WebSocket. Next to `slow`, a WebSocket that may still open: the first one wins. */
+  private _openPoll(slow: WebSocket | null = null): void {
+    if (this._pollTimer !== null) { clearTimeout(this._pollTimer); this._pollTimer = null; }
+    const poll = this._poll ??= this._newPoll();
+    this._ws = slow ?? poll;
+  }
+
+  private _newPoll(): PollSocket {
+    const poll = new PollSocket(this._buildWsURL(), this._cfg.connectTimeout);
+    poll.onopen = () => {
+      if (poll !== this._poll) return;
+      const slow = this._ws;
+      this._ws = poll;
+      if (slow !== poll) slow?.close();
+      setBlocked(this._cfg.wsHost, true);
+      this._probeTimer = setTimeout(() => this._probeWebSocket(), this._probeAfter);
+      this._onOpen();
+    };
+    poll.onmessage = (e) => { if (poll === this._ws) this._onRawMessage(e); };
+    poll.onalive   = ()  => { if (poll === this._ws) { this._clearPongTimer(); this._resetActivity(); } };
+    poll.onerror   = (e) => { if (poll === this._ws) this._onError(e); };
+    poll.onclose   = (e) => {
+      if (poll !== this._poll) return;
+      this._poll = null;
+      if (this.socketId === null) setBlocked(this._cfg.wsHost, false); // no better: begin with WebSocket next time
+      if (poll === this._ws) this._onClose(e.code);
+    };
+    return poll;
+  }
+
+  /** Changes back when WebSocket works again, for example on another network. */
+  private _probeWebSocket(): void {
+    const again = () => {
+      this._endProbe();
+      setBlocked(this._cfg.wsHost, true);
+      this._probeTimer = setTimeout(() => this._probeWebSocket(), BLOCKED_FOR);
+    };
+    this._probeTimer = setTimeout(again, this._cfg.connectTimeout);
+    try {
+      const probe = this._probe = new WebSocket(this._buildWsURL());
+      probe.onerror = () => {}; // onclose follows
+      probe.onclose = () => { if (probe === this._probe) again(); };
+      probe.onmessage = () => {
+        if (probe !== this._probe) return;
+        setBlocked(this._cfg.wsHost, false);
+        this._drop();
+        this.checkConnection();
+      };
+    } catch {
+      again();
+    }
+  }
+
+  private _endProbe(): void {
+    if (this._probeTimer !== null) { clearTimeout(this._probeTimer); this._probeTimer = null; }
+    const probe = this._probe;
+    this._probe = null;
+    probe?.close();
   }
 
   /** Closes the socket without waiting for the answer, which a dead one never gives. */
@@ -419,7 +512,7 @@ export class AmarWave extends EventEmitter {
     this._resetActivity();
   }
 
-  private _onRawMessage(raw: MessageEvent): void {
+  private _onRawMessage(raw: { data: unknown }): void {
     this._clearPongTimer(); // any message shows that the connection works
     this._resetActivity();
     let msg: WsMessage;
@@ -448,6 +541,7 @@ export class AmarWave extends EventEmitter {
         this.socketId = d.socket_id;
         this._retries = 0;
         this._clearConnTimer();
+        this._keepOnly(this._ws);
         this._setState('connected');
         // Re-subscribe all channels (also handles reconnect)
         Object.values(this._channels).forEach(ch => {
@@ -557,9 +651,20 @@ export class AmarWave extends EventEmitter {
     this._setState('disconnected'); // last, because a listener may call connect()
   }
 
+  /** Ends the attempt without WebSocket, unless it is `socket`. */
+  private _keepOnly(socket: WebSocket | PollSocket | null): void {
+    const poll = this._poll;
+    if (poll === null || poll === socket) return;
+    this._poll = null;
+    poll.close();
+  }
+
   /** Forgets the socket and everything that belongs to it. */
   private _reset(): void {
     this._clearTimers();
+    this._endProbe();
+    this._keepOnly(this._ws);
+    this._poll = null;
     this._ws = null;
     this.socketId = null;
     this.user._left();
@@ -735,6 +840,7 @@ export class AmarWave extends EventEmitter {
       clearTimeout(this._connTimer);
       this._connTimer = null;
     }
+    if (this._pollTimer !== null) { clearTimeout(this._pollTimer); this._pollTimer = null; }
   }
 
   private _clearActivityTimer(): void {

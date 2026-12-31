@@ -15,6 +15,7 @@ async function start(t, onMessage) {
   const signer = new AmarWave({ appKey: 'test-key', appSecret: 'test-secret' });
   let sockets = 0;
   const http = createServer(async (req, res) => {
+    if (req.url.startsWith('/ws/')) return res.writeHead(404).end();
     let raw = '';
     for await (const part of req) raw += part;
     const body = JSON.parse(raw);

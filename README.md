@@ -480,6 +480,20 @@ It comes back at once when the internet returns and when the page is shown again
 
 A channel or `aw.user` gets `error` when your auth endpoint cannot be reached; the package asks again. Only a refusal, such as 403, is final.
 
+### Networks that block WebSocket
+
+Some office, school and hotel networks block WebSocket. When it does not open within 5 seconds, the package connects with normal HTTPS requests instead, by itself. Everything works the same. On a busy channel the events then arrive in groups, up to one second late.
+
+It remembers this for an hour, so the next page connects at once. It goes back to WebSocket when that works again.
+
+```ts
+aw.transport; // 'websocket', 'http' or null when not connected
+
+new AmarWave({ appKey: 'YOUR_APP_KEY', fallback: false }); // only WebSocket
+```
+
+If your website sends a Content-Security-Policy, its `connect-src` needs both `wss://amarwave.com` and `https://amarwave.com`.
+
 ---
 
 ## Publishing Events
@@ -646,6 +660,7 @@ The dashboard shows how many notifications arrived and were opened. `amarwave-sw
 | `activityTimeout` | `number` | `25000` | Ping after this time without messages, ms |
 | `pongTimeout` | `number` | `15000` | Connect again if the ping gets no answer in this time, ms |
 | `connectTimeout` | `number` | `20000` | How long connecting, or one request to your auth endpoint, may take, ms |
+| `fallback` | `boolean` | `true` | Connect with HTTPS requests when the network blocks WebSocket |
 
 ---
 

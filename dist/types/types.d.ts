@@ -109,6 +109,11 @@ export interface AmarWaveConfig {
      */
     connectTimeout?: number;
     /**
+     * On a network that blocks WebSocket, connect with normal HTTPS requests instead.
+     * @default true
+     */
+    fallback?: boolean;
+    /**
      * Disable usage stat reporting to the server.
      * Ping frames still fire for keepalive, but include `{ stats: false }`.
      * @default false

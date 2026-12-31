@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.7.0
+
+- New: works on networks that block WebSocket. When it does not open within 5 seconds, the client connects with normal HTTPS requests, and goes back to WebSocket when that works again. Turn it off with `fallback: false`.
+- New: `aw.transport` tells how it is connected: `'websocket'`, `'http'` or `null`.
+- When the server refuses the connection, `error` now says why, for example `invalid app_key`.
+
 ## 2.6.0
 
 - The client never gives up. Before, it stopped after 5 failed tries and stayed offline. `maxRetries` still sets a limit; its default is now 0, no limit.
