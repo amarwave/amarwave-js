@@ -1,6 +1,9 @@
 import typescript  from '@rollup/plugin-typescript';
 import resolve     from '@rollup/plugin-node-resolve';
 import dts         from 'rollup-plugin-dts';
+import { minify }  from 'terser';
+import { readFileSync }  from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const banner = `/*!
  * AmarWave JS Client v2.2.1
@@ -66,7 +69,39 @@ const tsPlugin = () => typescript({
   sourceMap: true,
 });
 
+// ── Calls: amarwave-js/calls ──────────────────────────────────────────────────
+// The big video part is dist/calls-engine.esm.js. All builds of the calls load
+// that one file with import(), so that a page gets it only when there is a call.
+const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
+const callsBanner = `/*! AmarWave Calls v${version} - MIT License */`;
+const engine = fileURLToPath(new URL('src/calls/engine.ts', import.meta.url));
+const callsTs = () => typescript({ tsconfig: './tsconfig.calls.json', compilerOptions: { sourceMap: false } });
+const min = { name: 'min', renderChunk: (code, chunk, { format }) => minify(code, { module: format === 'es', format: { comments: /^!/ } }) };
+const callsBuild = (input, ...output) => ({
+  input,
+  external: [engine],
+  output: output.map((o) => ({ banner: callsBanner, paths: { [engine]: './calls-engine.esm.js' }, ...o })),
+  plugins: [callsTs()],
+});
+
 export default [
+  callsBuild('src/calls/index.ts', { file: 'dist/calls.esm.js', format: 'esm' }, { file: 'dist/calls.cjs', format: 'cjs', exports: 'named' }),
+  // For a <script> tag. Gives window.AmarWaveCalls.
+  callsBuild('src/calls/cdn.ts', { file: 'dist/calls.min.js', format: 'iife', name: 'AmarWaveCalls', plugins: [min] }),
+  {
+    input: 'src/calls/engine.ts',
+    output: {
+      file: 'dist/calls-engine.esm.js', format: 'esm', plugins: [min],
+      banner: '/*! Contains livekit-client, (c) LiveKit, Inc., Apache License 2.0. All licenses: THIRD-PARTY.md of amarwave-js */',
+    },
+    plugins: [resolve({ browser: true }), callsTs()],
+  },
+  {
+    input: 'src/calls/index.ts',
+    output: { file: 'dist/calls.d.ts', format: 'esm' },
+    plugins: [dts({ tsconfig: './tsconfig.calls.json', compilerOptions: { stripInternal: true } })],
+  },
+
   // ── UMD bundle for CDN / <script> tag ─────────────────────────────────────
   // Entry: src/cdn.ts  →  single default export
   // Result: window.AmarWave = AmarWave class  (used directly in HTML)

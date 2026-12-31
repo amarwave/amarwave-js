@@ -624,13 +624,122 @@ price.bind('cache_miss', () => console.log('No price yet'));
 
 ## Audio and video calls
 
-Calls between your users are in a package of their own, [`amarwave-calls`](https://www.npmjs.com/package/amarwave-calls), because of the size of the video part. A Node.js server allows a call with `authorizeCall()`:
+For two people or a group, on websites. AmarWave rings the others and carries the picture and sound. You need no video server and no other package: import `amarwave-js/calls`. The big video part (about 160 KB) loads only when there is a call.
+
+> Calls are in preview. They do not work for every app yet.
+
+Open your app in the dashboard, then **Calls**, and turn on the switch. Then open **App Keys** and choose what the key of your server allows: audio calls only, or audio and video calls. The full guide is at [amarwave.com/docs/calls-guide](https://amarwave.com/docs/calls-guide).
+
+### 1. Your server
+
+AmarWave does not know your users. Two addresses on your server say who the user is, and whom they may call. For Node.js, with `amarwave-node`:
 
 ```js
-res.json(await aw.authorizeCall(req.body, req.user.id)); // after your own check of everybody in req.body.to
+const aw = new AmarWave({ appKey: 'YOUR_APP_KEY', appSecret: 'YOUR_APP_SECRET' });
+
+// Who is this user? Asked by aw.signin()
+app.post('/broadcasting/user-auth', requireLogin, async (req, res) => {
+  res.json(await aw.authenticateUser(req.body.socket_id, { id: String(req.user.id) }));
+});
+
+// May this user call these people? Asked before every call
+app.post('/call/auth', requireLogin, async (req, res) => {
+  if (!req.body.to?.every((id) => mayCall(req.user, id))) return res.sendStatus(403); // your own rule
+  res.json(await aw.authorizeCall(req.body, req.user.id));
+});
 ```
 
-[See the guide](https://amarwave.com/docs/calls-guide).
+PHP, Laravel, Python and Go have the same function: `authorizeCall`, `authorize_call` or `AuthorizeCall`.
+
+### 2. Your page
+
+```js
+import { AmarWave } from 'amarwave-js';
+import { AmarWaveCalls } from 'amarwave-js/calls';
+
+const aw = new AmarWave({ appKey: 'YOUR_APP_KEY' });
+aw.connect();
+aw.signin();
+
+const calls = new AmarWaveCalls(aw, { authEndpoint: '/call/auth' });
+
+function show(call) {
+  call.showIn('#videos');
+  call.on('ended', (reason) => console.log('Call ended:', reason));
+  hangUpButton.onclick = () => call.hangUp();
+  muteButton.onclick = () => (call.muted ? call.unmute() : call.mute());
+}
+
+// I call somebody
+callButton.onclick = async () => {
+  try {
+    show(await calls.start(['karim'], { video: true }));
+  } catch (e) {
+    alert(e.message); // no camera, not allowed, ...
+  }
+};
+
+// Somebody calls me
+calls.on('incoming', (call) => {
+  ringBox.hidden = false;
+  ringText.textContent = `${call.from} is calling`;
+  acceptButton.onclick = async () => { await call.accept(); show(call); };
+  rejectButton.onclick = () => call.reject();
+  call.on('state', () => { ringBox.hidden = true; }); // answered, rejected or missed
+});
+```
+
+Without npm:
+
+```html
+<script src="https://cdn.jsdelivr.net/npm/amarwave-js@2/dist/amarwave.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/amarwave-js@2/dist/calls.min.js"></script>
+```
+
+### Calls
+
+| | |
+|---|---|
+| `calls.start(to, { video })` | Call one user or a list. Without `video`, a call with sound only |
+| `calls.on('incoming', fn)` | Somebody calls |
+| `calls.current` | The call that rings or runs in this tab, or `null` |
+| `AmarWaveCalls.isSupported()` | Can this browser make calls? |
+
+### One call
+
+| | |
+|---|---|
+| `accept()`, `reject()`, `hangUp()` | Answer or leave |
+| `mute()`, `unmute()`, `muted` | Own microphone |
+| `cameraOn()`, `cameraOff()`, `cameraIsOn` | Own camera |
+| `changeToVideo()` | Change an audio call to video. The others turn on their camera with `cameraOn()` |
+| `add(to)` | Ring more people. A call of two becomes a group |
+| `muteUser(id)`, `removeUser(id)`, `endForAll()` | Only for the user who started the call |
+| `showIn(element, { name })` | Show everybody as a grid. `name` turns a user ID into a name |
+| `videoOf(id)`, `isMuted(id)` | For a design of your own |
+| `id`, `from`, `video`, `state`, `people`, `endReason` | What is going on |
+
+`state` is `incoming`, `connecting`, `connected`, `reconnecting` or `ended`. `people` has the place of everybody: `ringing`, `in`, `rejected`, `busy`, `missed`, `left` or `removed`.
+
+| Event | |
+|---|---|
+| `state`, `people` | `call.state` or `call.people` changed |
+| `media` | The picture or microphone of a user changed |
+| `speaking` | IDs of the users who speak now |
+| `sound-blocked` | The browser waits for a click. Call `call.startSound()` in one |
+| `ended` | With the reason: `hung up`, `rejected`, `busy`, `no answer`, `missed`, `cancelled`, `ended`, `removed`, `connection lost`, `could not connect`, `answered on another device`, ... |
+
+### Good to know
+
+- The page needs HTTPS. Without it a browser gives no camera, except on `localhost`.
+- The browser asks for camera and microphone before anybody rings.
+- A user rings only while your page is open and signed in. After 30 seconds the call is missed.
+- When a page is closed or loaded again, this user leaves the call.
+- A video call can have 12 people, an audio call 50.
+- On a bad network the call comes back by itself. After 30 seconds without network it ends.
+- Only people who were called can see and hear a call.
+
+To host the files yourself, put `calls.min.js` and `calls-engine.esm.js` in the same folder. The software inside the video part: [THIRD-PARTY.md](THIRD-PARTY.md).
 
 ## Beams — push notifications
 

@@ -2,7 +2,8 @@
 
 ## 2.8.0
 
-- New on your server: `authorizeCall()` allows a user to call others with the new package `amarwave-calls`, for audio and video calls.
+- New: audio and video calls on websites, for two people or a group: `import { AmarWaveCalls } from 'amarwave-js/calls'`. Only pages that import it get bigger. In preview, not for every app yet.
+- New on your server: `authorizeCall()` says whom a user may call.
 - New: `aw.apiUrl`, the address of the HTTP API.
 - `authenticateUser()` counts the 164 characters of a user ID as bytes, as AmarWave does.
 

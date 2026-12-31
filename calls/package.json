@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "For tools that do not know \"exports\" in package.json",
+  "main": "../dist/calls.cjs",
+  "module": "../dist/calls.esm.js",
+  "types": "../dist/calls.d.ts"
+}

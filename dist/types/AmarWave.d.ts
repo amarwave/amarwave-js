@@ -123,7 +123,7 @@ export declare class AmarWave extends EventEmitter {
      */
     authenticateUser(socketId: string, user: UserData): Promise<UserAuth>;
     /**
-     * The answer of the `authEndpoint` of `amarwave-calls`. For your server: needs
+     * The answer of the `authEndpoint` of `amarwave-js/calls`. For your server: needs
      * the App Secret. Take the user from your own login, never from the request, and
      * check first whether this user may call everybody in `to`.
      *

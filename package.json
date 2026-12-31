@@ -18,10 +18,18 @@
       "require": "./dist/amarwave.cjs",
       "browser": "./dist/amarwave.umd.js"
     },
+    "./calls": {
+      "types": "./dist/calls.d.ts",
+      "import": "./dist/calls.esm.js",
+      "require": "./dist/calls.cjs"
+    },
     "./amarwave-sw.js": "./dist/amarwave-sw.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "calls",
+    "CHANGELOG.md",
+    "THIRD-PARTY.md"
   ],
   "scripts": {
     "build": "npm run build:ts && npm run build:bundle && npm run build:min && npm run build:sw",
@@ -30,13 +38,14 @@
     "build:min": "terser dist/amarwave.umd.js -o dist/amarwave.min.js --compress --mangle --source-map",
     "build:sw": "node -e \"fs.copyFileSync('src/amarwave-sw.js', 'dist/amarwave-sw.js')\"",
     "dev": "tsc --watch",
-    "lint": "tsc --noEmit",
-    "test": "node --test test/sdk.test.mjs test/beams.test.mjs test/tls.test.mjs test/user.test.mjs test/network.test.mjs test/fallback.test.mjs"
+    "lint": "tsc --noEmit && tsc --noEmit --project tsconfig.calls.json",
+    "test": "node --test test/sdk.test.mjs test/beams.test.mjs test/tls.test.mjs test/user.test.mjs test/network.test.mjs test/fallback.test.mjs test/calls.test.mjs"
   },
   "optionalDependencies": {
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "livekit-client": "^2.26.3",
     "typescript": "^5.4.5",
     "rollup": "^4.17.2",
     "@rollup/plugin-typescript": "^11.1.6",
