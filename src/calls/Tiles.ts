@@ -6,12 +6,25 @@ export interface ShowOptions {
 }
 
 /**
+ * Fills the box with the picture, but shows it whole when more than 30% would
+ * be cut off: a phone held upright in a wide box looks zoomed otherwise.
+ */
+function fit(box: HTMLElement): void {
+  const video = box.querySelector('video');
+  if (!video?.videoWidth || !box.clientHeight) return;
+  const ratio = (video.videoWidth / video.videoHeight) / (box.clientWidth / box.clientHeight);
+  video.style.objectFit = Math.min(ratio, 1 / ratio) < 0.7 ? 'contain' : 'cover';
+}
+
+/**
  * The simple grid of `showIn()`. Change the look with CSS: `.aw-call`,
  * `.aw-call-person` (with `data-user`, `data-speaking`, `data-muted`) and `.aw-call-name`.
  */
 export class Tiles {
   private _grid = document.createElement('div');
   private _tiles = new Map<string, { box: HTMLElement; name: HTMLElement }>();
+  private _sizes = typeof ResizeObserver === 'undefined' ? null
+    : new ResizeObserver((changes) => changes.forEach((c) => fit(c.target as HTMLElement)));
 
   constructor(private _call: Call, parent: HTMLElement, private _options: ShowOptions) {
     this._grid.className = 'aw-call';
@@ -26,6 +39,7 @@ export class Tiles {
     shown.sort((a, b) => Number(a === call.me) - Number(b === call.me));
     for (const [id, tile] of this._tiles) {
       if (!shown.includes(id)) {
+        this._sizes?.unobserve(tile.box);
         tile.box.remove();
         this._tiles.delete(id);
       }
@@ -43,6 +57,8 @@ export class Tiles {
         if (video) {
           video.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover' + (id === call.me ? ';transform:scaleX(-1)' : '');
           box.prepend(video);
+          video.onresize = () => fit(box); // also when a phone is turned
+          fit(box);
           void video.play?.()?.catch(() => { /* plays by itself later */ });
         }
       }
@@ -60,6 +76,7 @@ export class Tiles {
     box.append(name);
     const tile = { box, name };
     this._tiles.set(id, tile);
+    this._sizes?.observe(box);
     return tile;
   }
 
@@ -72,6 +89,7 @@ export class Tiles {
   }
 
   remove(): void {
+    this._sizes?.disconnect();
     this._grid.remove();
   }
 }

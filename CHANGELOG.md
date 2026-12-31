@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.8.1
+
+- Fixed: in the call view of `showIn()` a phone held upright looked zoomed on a wide screen. A picture that would lose more than 30% is now shown whole.
+
 ## 2.8.0
 
 - New: audio and video calls on websites, for two people or a group: `import { AmarWaveCalls } from 'amarwave-js/calls'`. Only pages that import it get bigger. In preview, not for every app yet.
