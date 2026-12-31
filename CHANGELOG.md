@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.8.2
+
+- Audio and video calls work for every app now. They are no longer in preview. No change in the code.
+
 ## 2.8.1
 
 - Fixed: in the call view of `showIn()` a phone held upright looked zoomed on a wide screen. A picture that would lose more than 30% is now shown whole.

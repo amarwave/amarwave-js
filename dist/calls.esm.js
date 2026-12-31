@@ -1,4 +1,4 @@
-/*! AmarWave Calls v2.8.1 - MIT License */
+/*! AmarWave Calls v2.8.2 - MIT License */
 /** Typed events. `E` maps the name of an event to the arguments of its listeners. */
 class Emitter {
     constructor() {

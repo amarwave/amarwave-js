@@ -1,4 +1,4 @@
-/*! AmarWave Calls v2.8.1 - MIT License */
+/*! AmarWave Calls v2.8.2 - MIT License */
 'use strict';
 
 Object.defineProperty(exports, '__esModule', { value: true });

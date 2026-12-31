@@ -626,8 +626,6 @@ price.bind('cache_miss', () => console.log('No price yet'));
 
 For two people or a group, on websites. AmarWave rings the others and carries the picture and sound. You need no video server and no other package: import `amarwave-js/calls`. The big video part (about 160 KB) loads only when there is a call.
 
-> Calls are in preview. They do not work for every app yet.
-
 Open your app in the dashboard, then **Calls**, and turn on the switch. Then open **App Keys** and choose what the key of your server allows: audio calls only, or audio and video calls. The full guide is at [amarwave.com/docs/calls-guide](https://amarwave.com/docs/calls-guide).
 
 ### 1. Your server
