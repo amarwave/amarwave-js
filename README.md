@@ -622,6 +622,16 @@ price.bind('cache_miss', () => console.log('No price yet'));
 
 ---
 
+## Audio and video calls
+
+Calls between your users are in a package of their own, [`amarwave-calls`](https://www.npmjs.com/package/amarwave-calls), because of the size of the video part. A Node.js server allows a call with `authorizeCall()`:
+
+```js
+res.json(await aw.authorizeCall(req.body, req.user.id)); // after your own check of everybody in req.body.to
+```
+
+[See the guide](https://amarwave.com/docs/calls-guide).
+
 ## Beams — push notifications
 
 Notifications in the browser, also when your website is closed. Needs a key with **Beams** turned on in the dashboard.
