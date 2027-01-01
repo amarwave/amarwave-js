@@ -163,6 +163,17 @@ test('an incoming call that nobody answers here', async (t) => {
   assert.equal(x.calls.current, null);
 });
 
+test('rings until AmarWave says stop, and ends by itself only when that news never comes', async (t) => {
+  const x = setup(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  x.news(ring);
+  const call = x.calls.current;
+  t.mock.timers.tick(50_000); // AmarWave stops after 45 seconds, this can come a bit late
+  assert.equal(call.state, 'incoming');
+  t.mock.timers.tick(5_000);
+  assert.equal(call.endReason, 'missed');
+});
+
 test('the microphone is refused on accept: it still rings', async (t) => {
   const x = setup(t, { deny: 'NotAllowedError' });
   x.news(ring);

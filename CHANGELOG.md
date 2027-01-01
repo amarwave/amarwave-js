@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.8.3
+
+- A call rings for 45 seconds now, as on phones. Before, the page stopped ringing after 40 seconds.
+
 ## 2.8.2
 
 - Audio and video calls work for every app now. They are no longer in preview. No change in the code.

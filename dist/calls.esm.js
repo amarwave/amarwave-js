@@ -1,4 +1,4 @@
-/*! AmarWave Calls v2.8.2 - MIT License */
+/*! AmarWave Calls v2.8.3 - MIT License */
 /** Typed events. `E` maps the name of an event to the arguments of its listeners. */
 class Emitter {
     constructor() {
@@ -125,8 +125,8 @@ class CallsError extends Error {
 
 /** Without network for so long, the call is over. */
 const GIVE_UP = 30000;
-/** AmarWave ends a ring after 30 seconds. This is for when that news never arrives. */
-const RING = 40000;
+/** AmarWave ends a ring after 45 seconds. This is for when that news never arrives. */
+const RING = 55000;
 /** After the media server closed the connection, so long for the news why. */
 const WHY = 3000;
 /**

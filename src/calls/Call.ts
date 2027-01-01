@@ -7,8 +7,8 @@ import { CallsError, type CallState, type CallView, type MediaOptions, type Pass
 
 /** Without network for so long, the call is over. */
 const GIVE_UP = 30_000;
-/** AmarWave ends a ring after 30 seconds. This is for when that news never arrives. */
-const RING = 40_000;
+/** AmarWave ends a ring after 45 seconds. This is for when that news never arrives. */
+const RING = 55_000;
 /** After the media server closed the connection, so long for the news why. */
 const WHY = 3_000;
 

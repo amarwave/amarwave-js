@@ -731,7 +731,7 @@ Without npm:
 
 - The page needs HTTPS. Without it a browser gives no camera, except on `localhost`.
 - The browser asks for camera and microphone before anybody rings.
-- A user rings only while your page is open and signed in. After 30 seconds the call is missed.
+- A user rings only while your page is open and signed in. After 45 seconds the call is missed.
 - When a page is closed or loaded again, this user leaves the call.
 - A video call can have 12 people, an audio call 50.
 - On a bad network the call comes back by itself. After 30 seconds without network it ends.
